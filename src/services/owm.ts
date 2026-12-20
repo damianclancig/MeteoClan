@@ -20,9 +20,15 @@ import { processOWMData } from '@/lib/weather-utils';
 
 /**
  * Función interna para realizar la petición real a OpenWeatherMap.
- * No debe ser llamada directamente fuera de unstable_cache.
+ * Lee OWM_API_KEY directamente del entorno para evitar que el secreto
+ * forme parte de los argumentos serializados en la clave de unstable_cache.
  */
-async function fetchRawDataFromOWM(lat: number, lon: number, apiKey: string): Promise<OWMWeatherData> {
+async function fetchRawDataFromOWM(lat: number, lon: number): Promise<OWMWeatherData> {
+  const apiKey = process.env.OWM_API_KEY;
+  if (!apiKey) {
+    throw new Error('[fetchRawDataFromOWM] OWM_API_KEY no está configurada en el entorno del servidor.');
+  }
+
   const owmUrl =
     `https://api.openweathermap.org/data/3.0/onecall` +
     `?lat=${lat}&lon=${lon}` +
@@ -42,11 +48,10 @@ async function fetchRawDataFromOWM(lat: number, lon: number, apiKey: string): Pr
   return await res.json();
 }
 
-// (unstable_cache se inicializará dinámicamente dentro de getWeatherData)
-
 /**
  * Obtiene los datos meteorológicos completos.
- * Garantiza persistencia compartida por ciudad usando unstable_cache.
+ * Garantiza persistencia compartida por ciudad y coordenadas redondeadas (~1.1km)
+ * usando unstable_cache, evitando cache poisoning por cityKey y nunca serializando API keys.
  *
  * @param location - Ubicación normalizada con cityKey, lat y lon oficiales.
  * @returns WeatherData procesado y listo para la UI.
@@ -54,29 +59,29 @@ async function fetchRawDataFromOWM(lat: number, lon: number, apiKey: string): Pr
 export async function getWeatherData(location: NormalizedLocation): Promise<WeatherData> {
   const { lat, lon, cityKey, displayName } = location;
 
-  const apiKey = process.env.OWM_API_KEY;
-  if (!apiKey) {
+  if (!process.env.OWM_API_KEY) {
     throw new Error('[getWeatherData] OWM_API_KEY no está configurada en el entorno del servidor.');
   }
 
-  console.log(`[getWeatherData] Consultando clima compartido para: ${cityKey}`);
+  // Redondear a 2 decimales (~1.1 km) para clave determinística y anti cache-poisoning
+  const stableLat = Math.round(lat * 100) / 100;
+  const stableLon = Math.round(lon * 100) / 100;
+  const coordKey = `${stableLat.toFixed(2)},${stableLon.toFixed(2)}`;
 
-  // 1. Instanciar la función cacheada dinámicamente para inyectar la cityKey
-  // en la clave maestra y en los 'tags' que Next.js maneja en sus internals.
+  console.log(`[getWeatherData] Consultando clima compartido para: ${cityKey} (${coordKey})`);
+
   const getCachedOWMData = unstable_cache(
-    async (latNum: number, lonNum: number, apiStr: string) => {
-      return await fetchRawDataFromOWM(latNum, lonNum, apiStr);
+    async (latNum: number, lonNum: number) => {
+      return await fetchRawDataFromOWM(latNum, lonNum);
     },
-    // La clave oficial para Next.js (esto aísla a Wilde de Bernal, por ejemplo)
-    ['owm-weather-data', cityKey],
+    ['owm-weather-data', cityKey, coordKey],
     {
       revalidate: 1800, // 30 minutos
       tags: ['weather', `weather-${cityKey}`],
     }
   );
 
-  // Llamar a la versión cacheada
-  let rawData = await getCachedOWMData(lat, lon, apiKey);
+  let rawData = await getCachedOWMData(stableLat, stableLon);
 
   // Anti-Stale (Bloqueo de Stale-While-Revalidate)
   const nowUnix = Math.floor(Date.now() / 1000);
@@ -85,11 +90,10 @@ export async function getWeatherData(location: NormalizedLocation): Promise<Weat
   if (dataAgeSec > 1800) {
     console.log(`[getWeatherData] Cache STALE detectado (${dataAgeSec}s viejo). Bloqueando envío a UI y obteniendo datos frescos directos...`);
     try {
-      rawData = await fetchRawDataFromOWM(lat, lon, apiKey);
+      rawData = await fetchRawDataFromOWM(stableLat, stableLon);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
       console.warn(`[getWeatherData] ⚠️ Fetch forzado falló (Timeout/Network). Fallback a datos Stale (${dataAgeSec}s): ${msg}`);
-      // rawData mantiene el valor Stale original
     }
   }
 

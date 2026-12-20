@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 'use server';
 
 import type { WeatherData, NormalizedLocation, CitySuggestion } from '@/lib/types';
@@ -33,49 +32,77 @@ export interface WeatherActionState {
   errorDetail?: string | null;
 }
 
+const CITY_KEY_REGEX = /^[a-z0-9-]{1,100}$/;
+const MAX_LOCATION_QUERY_LENGTH = 120;
+
+function parseValidCoords(latStr: string | null, lonStr: string | null): { lat: number; lon: number } | null {
+  if (!latStr || !lonStr) return null;
+  const lat = Number(latStr);
+  const lon = Number(lonStr);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+  return { lat, lon };
+}
+
 // ============================================================
 // Acción principal: obtiene el clima orquestando geocoding + OWM
 // ============================================================
 
 /**
  * Server Action principal que gestiona el flujo completo:
- * 1. Resolver la ubicación a través de OWM Geocoding (GPS o texto).
- * 2. Normalizar la ubicación para obtener un cityKey estable.
- * 3. Obtener el clima desde OWM One Call API 3.0 (vía Route Handler con caché).
+ * 1. Validar parámetros de entrada (coordenadas, cityKey, texto).
+ * 2. Resolver/normalizar la ubicación a través de OWM Geocoding si corresponde.
+ * 3. Obtener el clima desde OWM One Call API 3.0 con caché seguro.
  */
 export async function getWeather(
   prevState: WeatherActionState,
   formData: FormData
 ): Promise<WeatherActionState> {
-  const locationQuery = formData.get('location') as string | null;
-  const latStr = formData.get('latitude') as string | null;
-  const lonStr = formData.get('longitude') as string | null;
-  const cityKeyFromForm = formData.get('cityKey') as string | null;
+  const rawLocationQuery = formData.get('location');
+  const rawLatStr = formData.get('latitude');
+  const rawLonStr = formData.get('longitude');
+  const rawCityKey = formData.get('cityKey');
+
+  const locationQuery =
+    typeof rawLocationQuery === 'string'
+      ? rawLocationQuery.trim().slice(0, MAX_LOCATION_QUERY_LENGTH)
+      : '';
+  const latStr = typeof rawLatStr === 'string' ? rawLatStr.trim() : null;
+  const lonStr = typeof rawLonStr === 'string' ? rawLonStr.trim() : null;
+  const cityKeyFromForm = typeof rawCityKey === 'string' ? rawCityKey.trim() : '';
 
   try {
     let normalizedLocation: NormalizedLocation | null = null;
+    const validCoords = parseValidCoords(latStr, lonStr);
 
-    // Caso A: El formulario ya trae un cityKey (ej: sugerencia del buscador con coordenadas OWM ya normalizadas)
-    if (latStr && lonStr && cityKeyFromForm && locationQuery) {
+    // Si el cliente envió lat/lon pero son inválidos, rechazar explícitamente
+    if ((latStr || lonStr) && !validCoords) {
+      return {
+        ...prevState,
+        success: false,
+        message: 'fetchError',
+        errorDetail: 'Coordenadas de ubicación inválidas.',
+      };
+    }
+
+    // Caso A: El formulario trae coordenadas válidas + cityKey válido + nombre de ciudad
+    if (validCoords && cityKeyFromForm && CITY_KEY_REGEX.test(cityKeyFromForm) && locationQuery) {
       normalizedLocation = {
         cityKey: cityKeyFromForm,
         displayName: locationQuery,
-        lat: parseFloat(latStr),
-        lon: parseFloat(lonStr),
+        lat: validCoords.lat,
+        lon: validCoords.lon,
       };
     }
     // Caso B: Coordenadas GPS crudas → normalizar con OWM Reverse Geocoding
-    else if (latStr && lonStr && !locationQuery) {
+    else if (validCoords && !locationQuery) {
       // Redondear a 4 decimales (~11m) para estabilizar el caché de geocoding
-      const rawLat = parseFloat(latStr);
-      const rawLon = parseFloat(lonStr);
-      const stableLat = Math.round(rawLat * 10000) / 10000;
-      const stableLon = Math.round(rawLon * 10000) / 10000;
+      const stableLat = Math.round(validCoords.lat * 10000) / 10000;
+      const stableLon = Math.round(validCoords.lon * 10000) / 10000;
 
       normalizedLocation = await getLocationFromCoords(stableLat, stableLon);
 
       if (!normalizedLocation) {
-        // Fallback: construir una location básica si OWM falla
         normalizedLocation = {
           cityKey: `location-${Math.round(stableLat)}-${Math.round(stableLon)}`,
           displayName: 'Mi ubicación',
@@ -84,8 +111,8 @@ export async function getWeather(
         };
       }
     }
-    // Caso C: Solo texto de búsqueda → normalizar con OWM Direct Geocoding
-    else if (locationQuery && !latStr && !lonStr) {
+    // Caso C: Solo texto de búsqueda (o cityKey inválido con texto) → normalizar con OWM Direct Geocoding
+    else if (locationQuery) {
       normalizedLocation = await getLocationFromQuery(locationQuery);
 
       if (!normalizedLocation) {
@@ -99,18 +126,16 @@ export async function getWeather(
       return { ...prevState, success: false, message: 'fetchError', errorDetail };
     }
 
-    // Obtener el clima con la ubicación normalizada
     const weatherData: WeatherData = await fetchWeatherData(normalizedLocation);
 
     return {
       ...prevState,
       success: true,
       weatherData,
-      normalizedLocation, // Se devuelve al cliente para que lo guarde en localStorage
+      normalizedLocation,
       message: '',
       errorDetail: null,
     };
-
   } catch (error: unknown) {
     const errorDetail = error instanceof Error ? error.message : 'Ocurrió un error desconocido.';
     console.error(`[getWeather] Error:`, errorDetail);
@@ -134,7 +159,25 @@ export async function getCitySuggestions(
   userLat?: number,
   userLon?: number
 ): Promise<CitySuggestion[]> {
-  return fetchCitySuggestions(query, language, count, userLat, userLon);
+  const sanitizedQuery = typeof query === 'string' ? query.trim().slice(0, MAX_LOCATION_QUERY_LENGTH) : '';
+  if (sanitizedQuery.length < 3) return [];
+
+  const safeCount = Number.isFinite(count) ? Math.min(Math.max(Math.floor(count), 1), 15) : 5;
+  const hasValidUserCoords =
+    typeof userLat === 'number' &&
+    typeof userLon === 'number' &&
+    Number.isFinite(userLat) &&
+    Number.isFinite(userLon) &&
+    userLat >= -90 &&
+    userLat <= 90 &&
+    userLon >= -180 &&
+    userLon <= 180;
+
+  return fetchCitySuggestions(
+    sanitizedQuery,
+    language,
+    safeCount,
+    hasValidUserCoords ? userLat : undefined,
+    hasValidUserCoords ? userLon : undefined
+  );
 }
-
-
