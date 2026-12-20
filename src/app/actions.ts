@@ -18,7 +18,6 @@
 'use server';
 
 import type { WeatherData, NormalizedLocation, CitySuggestion } from '@/lib/types';
-import { generateBackground } from '@/ai/flows/generate-background-flow';
 import {
   getCitySuggestions as fetchCitySuggestions,
   getLocationFromCoords,
@@ -107,20 +106,6 @@ export async function getWeather(prevState: any, formData: FormData): Promise<an
     console.error(`[getWeather] Error:`, errorDetail);
     console.error(`[getWeather] Raw error:`, error);
     return { ...prevState, success: false, message: 'fetchError', errorDetail };
-  }
-}
-
-// ============================================================
-// Acción de IA: generación de fondo con Gemini
-// ============================================================
-
-export async function generateAndSetBackground(input: { city: string; weather: string }): Promise<string> {
-  try {
-    const bg = await generateBackground(input);
-    return bg.image;
-  } catch (e) {
-    console.error('[generateAndSetBackground] Error:', e);
-    return '';
   }
 }
 

@@ -18,7 +18,6 @@
 
 import type { WeatherData, DailyForecast, CurrentWeather, HourlyForecast, NormalizedLocation } from '@/lib/types';
 import { getWeather } from '@/app/actions';
-import { generateCityBackgroundAction } from '@/app/ai-actions';
 import { dictionaries, Locale, defaultLocale } from '@/lib/i18n';
 import { useToast } from '@/hooks/use-toast';
 import { useTranslation } from '@/hooks/use-translation';
