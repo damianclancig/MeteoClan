@@ -2,7 +2,7 @@
 
 [![Screenshot de MeteoClan](https://res.cloudinary.com/dqh1coa3c/image/upload/v1772030429/MeteoClan/screenshot_dix6yd.webp)](https://clima.clancig.com.ar)
 
-### 🚀 [Ver Demo en Vivo](https://clima.clancig.com.ar) 🚀
+### 🚀 [Ver en producción](https://clima.clancig.com.ar) 🚀
 
 **MeteoClan** es una aplicación climática diseñada para sumergir al usuario en el estado del tiempo. Utiliza **Inteligencia Artificial generativa** para crear paisajes dinámicos optimizados en WebP que reflejan tanto la condición meteorológica como la identidad visual de la ciudad consultada.
 
