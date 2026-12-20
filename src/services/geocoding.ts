@@ -30,7 +30,43 @@ export function getCachedLocation(): NormalizedLocation | null {
   if (typeof window === 'undefined') return null;
   try {
     const stored = window.localStorage.getItem(LOCATION_STORAGE_KEY);
-    return stored ? (JSON.parse(stored) as NormalizedLocation) : null;
+    if (!stored) return null;
+
+    const parsed: unknown = JSON.parse(stored);
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    const candidate = parsed as Partial<NormalizedLocation>;
+    if (
+      typeof candidate.cityKey !== 'string' ||
+      !candidate.cityKey ||
+      typeof candidate.displayName !== 'string' ||
+      !candidate.displayName ||
+      typeof candidate.lat !== 'number' ||
+      !Number.isFinite(candidate.lat) ||
+      typeof candidate.lon !== 'number' ||
+      !Number.isFinite(candidate.lon)
+    ) {
+      return null;
+    }
+
+    const source =
+      candidate.source === 'gps' || candidate.source === 'manual' || candidate.source === 'fallback'
+        ? candidate.source
+        : undefined;
+    const hasValidGpsAnchor =
+      typeof candidate.gpsLat === 'number' &&
+      Number.isFinite(candidate.gpsLat) &&
+      typeof candidate.gpsLon === 'number' &&
+      Number.isFinite(candidate.gpsLon);
+
+    return {
+      cityKey: candidate.cityKey,
+      displayName: candidate.displayName,
+      lat: candidate.lat,
+      lon: candidate.lon,
+      ...(source ? { source } : {}),
+      ...(hasValidGpsAnchor ? { gpsLat: candidate.gpsLat, gpsLon: candidate.gpsLon } : {}),
+    };
   } catch {
     return null;
   }
@@ -143,7 +179,7 @@ export async function getLocationFromCoords(
 /**
  * Calcula la distancia en kilómetros entre dos puntos geográficos (Fórmula de Haversine).
  */
-function getDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
+export function getDistanceKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371; // Radio de la Tierra en km
   const dLat = (lat2 - lat1) * (Math.PI / 180);
   const dLon = (lon2 - lon1) * (Math.PI / 180);
@@ -207,7 +243,7 @@ export async function getCitySuggestions(
         };
 
         if (userLat !== undefined && userLon !== undefined) {
-          suggestion.distance = getDistance(userLat, userLon, item.lat, item.lon);
+          suggestion.distance = getDistanceKm(userLat, userLon, item.lat, item.lon);
         }
         
         suggestionsWithDistance.push(suggestion);

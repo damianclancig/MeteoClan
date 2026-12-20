@@ -115,6 +115,9 @@ export interface GeocodingResult {
   state?: string;
 }
 
+/** Origen de la ubicación persistida en localStorage. */
+export type LocationSource = 'gps' | 'manual' | 'fallback';
+
 /**
  * Ubicación normalizada, lista para ser usada como clave de caché.
  * Se persiste en localStorage para evitar re-geocoding.
@@ -124,6 +127,11 @@ export interface NormalizedLocation {
   displayName: string; // Formato: "Nombre, Estado, País"
   lat: number;
   lon: number;
+  /** Origen de la ubicación para decidir prioridad de actualización con GPS. */
+  source?: LocationSource;
+  /** Coordenadas GPS reales desde las que se resolvió la ciudad (ancla de distancia). */
+  gpsLat?: number;
+  gpsLon?: number;
 }
 
 // ============================================================
