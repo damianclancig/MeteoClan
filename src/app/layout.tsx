@@ -22,25 +22,19 @@ import { cn } from '@/lib/utils';
 import { Toaster } from "@/components/ui/toaster"
 import { Analytics } from '@vercel/analytics/react';
 import { SpeedInsights } from "@vercel/speed-insights/next"
-import Script from 'next/script';
-import { dictionaries, defaultLocale } from '@/lib/i18n';
 import { TranslationProvider } from '@/components/layout/translation-provider';
 
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
 
 // Use the production URL as the base for SEO, but allow override via environment variable.
-const APP_URL = new URL(process.env.APP_URL || 'https://clima.clancig.com.ar');
+const APP_URL = new URL(process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || 'https://clima.clancig.com.ar');
 const GOOGLE_ADSENSE_PUB_ID = process.env.NEXT_PUBLIC_GOOGLE_ADSENSE_PUB_ID;
-
-const baseUrl = 'https://clima.clancig.com.ar';
 
 export const viewport = {
   themeColor: '#020617',
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
 };
 
 export const metadata: Metadata = {

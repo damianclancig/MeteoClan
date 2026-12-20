@@ -18,7 +18,7 @@ MeteoClan es una aplicación meteorológica **pública** (sin autenticación de 
   - `npm run typecheck` — validación real de TypeScript (`tsc --noEmit`).
   - `npm run build` — build de producción.
 - **Advertencia de verificación**: `next.config.ts` ya valida TypeScript en `npm run build`, pero mantiene `eslint.ignoreDuringBuilds: true` temporalmente porque ESLint aún no tiene configuración inicializada. Ejecuta siempre `npm run typecheck` tras modificar código.
-- **Licencia**: Apache 2.0. Todo archivo `.ts` / `.tsx` nuevo en `src/` o `functions/src/` debe incluir el encabezado estándar `Copyright 2026 Clancig FullstackWeb` (Apache License 2.0) que ya utilizan los archivos del repositorio.
+- **Licencia**: Apache 2.0. Todo archivo `.ts` / `.tsx` nuevo en `src/` debe incluir el encabezado estándar `Copyright 2026 Clancig FullstackWeb` (Apache License 2.0) que ya utilizan los archivos del repositorio.
 
 ---
 
@@ -44,8 +44,8 @@ MeteoClan es una aplicación meteorológica **pública** (sin autenticación de 
   - Orquestar desde `src/app/actions.ts` delegando en `src/services/geocoding.ts` (caché 24h y `NormalizedLocation` con `cityKey`) y `src/services/owm.ts` (`unstable_cache` de 30 min segmentado por `cityKey` + validación anti-stale).
   - Evitar llamadas directas a OpenWeatherMap desde componentes de cliente.
 - **Flujo de fondos con IA**:
-  - Usar exclusivamente `GET /api/ai-background` (`src/app/api/ai-background/route.ts`, `runtime = 'nodejs'`), que gestiona la cascada `Gemini Imagen → Hugging Face FLUX.1-schnell → Pollinations.ai → /public/fallbacks/` y optimiza la salida a WebP con `sharp`.
-  - **Código legado — no reutilizar ni extender (candidato a eliminación en Fase 2)**: `src/ai/` (Genkit) y `functions/` (Firebase Functions).
+  - Usar exclusivamente `GET /api/ai-background` (`src/app/api/ai-background/route.ts`, `runtime = 'nodejs'`), que valida `city`/`condition`/`device`/`main`, ejecuta la cascada `Gemini Imagen → Hugging Face FLUX.1-schnell → Pollinations.ai → /public/fallbacks/` (redirección `307` con `no-store`) y sirve **binario `image/webp`** optimizado con `sharp` y cacheado en Vercel Edge CDN (`s-maxage=86400`, `stale-while-revalidate=604800`).
+  - El cliente (`src/components/weather/weather-main.tsx`) debe construir URLs canónicas (ciudad en minúsculas/recortada y orden fijo de query params) para maximizar *cache hits* en el Edge CDN.
 
 ---
 

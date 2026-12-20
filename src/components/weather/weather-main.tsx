@@ -347,41 +347,29 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
   }, [weatherData, isLoading, submitInitialForm, handleRefreshLocation]);
 
   const [isBackgroundLoading, setIsBackgroundLoading] = useState(false);
+  const lastBackgroundUrlRef = useRef<string>('');
 
-  // Generar imagen de fondo con IA cuando cambia la ciudad o el clima
+  // Construir URL canónica del fondo IA (WebP binario cacheado en Vercel Edge CDN)
   useEffect(() => {
     const location = weatherData?.current?.location;
     const condition = weatherData?.current?.description; // Clave de traducción (ej: 'clear_sky')
     const main = weatherData?.current?.main; // Categoría principal (ej: 'Clear')
 
     if (location && condition) {
-      const generate = async () => {
+      const device = window.innerWidth < 768 ? 'mobile' : 'desktop';
+      const params = new URLSearchParams({
+        city: location.trim().toLowerCase(),
+        condition,
+        device,
+        main: main || 'default',
+      });
+
+      const nextUrl = `/api/ai-background?${params.toString()}`;
+      if (lastBackgroundUrlRef.current !== nextUrl) {
+        lastBackgroundUrlRef.current = nextUrl;
         setIsBackgroundLoading(true);
-        try {
-          const device = window.innerWidth < 768 ? 'mobile' : 'desktop';
-          const params = new URLSearchParams({
-            city: location,
-            condition: condition,
-            main: main || '',
-            device: device
-          });
-
-          const response = await fetch(`/api/ai-background?${params.toString()}`);
-          const data = await response.json();
-
-          if (data.imageBase64) {
-            setBackgroundImage(data.imageBase64);
-          } else {
-            setBackgroundImage('');
-          }
-        } catch (e) {
-          console.error('Error generando imagen de fondo:', e);
-          setBackgroundImage('');
-        } finally {
-          setIsBackgroundLoading(false);
-        }
-      };
-      generate();
+        setBackgroundImage(nextUrl);
+      }
     }
   }, [weatherData?.current?.location, weatherData?.current?.description, weatherData?.current?.main]);
 
@@ -410,6 +398,7 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
 
         {backgroundImage ? (
           <NextImage
+            key={backgroundImage}
             src={backgroundImage}
             alt={
               weatherData
@@ -422,7 +411,14 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
               isBackgroundLoading ? "opacity-0" : "opacity-100"
             )}
             priority
-            unoptimized={backgroundImage.startsWith('data:')}
+            unoptimized
+            onLoad={() => setIsBackgroundLoading(false)}
+            onError={() => {
+              setIsBackgroundLoading(false);
+              if (backgroundImage !== '/fallbacks/default.png') {
+                setBackgroundImage('/fallbacks/default.png');
+              }
+            }}
           />
         ) : (
           <div className="h-full w-full bg-background" />
