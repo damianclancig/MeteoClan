@@ -94,8 +94,6 @@ export function SearchControls({ formAction, onRefreshLocation, locale }: Search
 
   useEffect(() => {
     if (query.length < 3) {
-      setSuggestions([]);
-      setShowSuggestions(false);
       return;
     }
 
@@ -149,7 +147,14 @@ export function SearchControls({ formAction, onRefreshLocation, locale }: Search
           placeholder={t('searchPlaceholder')}
           className="bg-card/80 border-border/60 focus:ring-ring"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            const nextQuery = e.target.value;
+            setQuery(nextQuery);
+            if (nextQuery.length < 3) {
+              setSuggestions([]);
+              setShowSuggestions(false);
+            }
+          }}
           onFocus={() => query.length >= 3 && setShowSuggestions(true)}
           autoComplete="off"
         />

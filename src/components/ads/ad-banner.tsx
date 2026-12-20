@@ -25,7 +25,7 @@ const PUB_ID = process.env.NEXT_PUBLIC_GOOGLE_ADSENSE_PUB_ID;
 
 declare global {
   interface Window {
-    adsbygoogle: any[];
+    adsbygoogle: Array<Record<string, unknown>>;
   }
 }
 
@@ -48,8 +48,8 @@ export const AdBanner = ({ slotId, format = 'auto', style = { display: 'block', 
     const timer = setTimeout(() => {
       try {
         if (typeof window !== 'undefined') {
-          (window as any).adsbygoogle = (window as any).adsbygoogle || [];
-          (window as any).adsbygoogle.push({});
+          window.adsbygoogle = window.adsbygoogle || [];
+          window.adsbygoogle.push({});
         }
       } catch (err) {
         console.error('AdSense error:', err);

@@ -24,7 +24,7 @@ interface FogIconProps {
 }
 
 import { AstroHero } from './AstroHero';
-import { isDayTime } from '@/utils/weather-utils';
+import { isDayTime } from '@/lib/weather-utils';
 
 /**
  * FogIcon - v15.1 (Refinamiento de Capas para Niebla)

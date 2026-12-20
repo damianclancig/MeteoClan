@@ -16,7 +16,7 @@
 
 'use client';
 
-import { useId, memo } from 'react';
+import { useId, useState, memo } from 'react';
 import { useTranslation } from '@/hooks/use-translation';
 import type { OWMWeatherData } from '@/lib/types';
 import { 
@@ -201,6 +201,7 @@ export const MoonCalendar = memo(function MoonCalendar({
   timezone,
 }: MoonCalendarProps) {
   const { t, locale } = useTranslation();
+  const [nowSec] = useState(() => Math.floor(Date.now() / 1000));
 
   if (!date || isNaN(date.getTime())) return null;
 
@@ -225,8 +226,6 @@ export const MoonCalendar = memo(function MoonCalendar({
     if (rawSet < rawRise) {
       // La puesta de hoy ocurre antes que la salida de hoy en la misma fecha.
       // Significa que entre las 00:00 y la hora de `rawSet`, la luna que vemos es la de "Ayer".
-      const nowSec = Math.floor(Date.now() / 1000);
-      
       if (nowSec <= rawSet) {
         // La luna todavía no se puso! Estamos en esos "8 minutos" posteriores a las 00:00.
         // OWM no manda datos del día anterior. Así que reconstruimos matemáticamente 
@@ -256,7 +255,7 @@ export const MoonCalendar = memo(function MoonCalendar({
   }
 
   // Timestamps de salida y puesta con detección de tipo (número vs string ISO)
-  const parseOWMTime = (val: any) => {
+  const parseOWMTime = (val: number | string | undefined) => {
     if (!val) return null;
     if (typeof val === 'number') return new Date(val * 1000).toISOString();
     return val; // Asumir que ya es ISO

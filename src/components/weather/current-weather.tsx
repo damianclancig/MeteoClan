@@ -16,7 +16,7 @@
 
 'use client';
 
-import { memo, useState, useEffect } from 'react';
+import { memo, useSyncExternalStore } from 'react';
 import { 
   MapPin, 
   History, 
@@ -64,7 +64,9 @@ const parseDateString = (dt: string | number) => {
   return new Date(dtStr);
 }
 
-const DetailsGrid = ({ data, t }: { data: CurrentWeatherType; t: any }) => (
+const emptySubscribe = () => () => {};
+
+const DetailsGrid = ({ data, t }: { data: CurrentWeatherType; t: (key: string, values?: Record<string, string | number>) => string }) => (
   <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-6">
     <DetailItem 
       icon={Droplets} 
@@ -117,16 +119,11 @@ export const CurrentWeather = memo(function CurrentWeather({
   testMode = { weather: 'real', astro: 'auto' }
 }: CurrentWeatherProps) {
   const { t } = useTranslation();
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(emptySubscribe, () => true, () => false);
   
   // Determinar si estamos mostrando un día de pronóstico seleccionado o el clima actual real
   // Si data.dt es un string sin 'T', es un día de pronóstico (YYYY-MM-DD)
   const displayDataIsForecast = typeof data.dt === 'string' && !data.dt.includes('T');
-
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const currentCode = testMode.weather === 'real' ? data.weatherCode : parseInt(testMode.weather);
   const currentPop = testMode.weather === 'real' ? data.pop : 0;
@@ -234,11 +231,11 @@ export const CurrentWeather = memo(function CurrentWeather({
         </div>
       </div>
 
-      {'sunrise' in data && 'sunset' in data && (
+      {'sunrise' in data && 'sunset' in data && data.sunrise && data.sunset && data.timezone && (
         <SunriseSunset 
-          sunrise={data.sunrise as any} 
-          sunset={data.sunset as any} 
-          timezone={data.timezone as any} 
+          sunrise={data.sunrise} 
+          sunset={data.sunset} 
+          timezone={data.timezone} 
         />
       )}
       

@@ -16,115 +16,128 @@
 
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useSyncExternalStore } from 'react';
 import { useTranslation } from '@/hooks/use-translation';
 import { X, Download, Share, RefreshCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
+interface NavigatorWithStandalone extends Navigator {
+  standalone?: boolean;
+}
+
+interface WindowWithMSStream extends Window {
+  MSStream?: unknown;
+}
+
+const emptySubscribe = () => () => {};
+
+function getClientPwaFlags(): string {
+  const isStandalone =
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (window.navigator as NavigatorWithStandalone).standalone === true;
+
+  const ua = window.navigator.userAgent;
+  const isIOS = /iPad|iPhone|iPod/.test(ua) && !(window as WindowWithMSStream).MSStream;
+
+  let recentlyDismissed = false;
+  try {
+    const dismissedTime = localStorage.getItem('pwa_banner_dismissed');
+    if (dismissedTime) {
+      recentlyDismissed = Date.now() - parseInt(dismissedTime, 10) < 24 * 60 * 60 * 1000;
+    }
+  } catch {
+    // localStorage no disponible
+  }
+
+  return `${isStandalone ? '1' : '0'}:${isIOS ? '1' : '0'}:${recentlyDismissed ? '1' : '0'}`;
+}
+
 export function InstallBanner() {
   const { t } = useTranslation();
-  const [showBanner, setShowBanner] = useState(false);
-  const [isIOS, setIsIOS] = useState(false);
-  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
-  
-  // Nuevo estado para la actualización
+  const [dismissedInSession, setDismissedInSession] = useState(false);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isUpdateAvailable, setIsUpdateAvailable] = useState(false);
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
+
+  const clientFlags = useSyncExternalStore(emptySubscribe, getClientPwaFlags, () => '0:0:1');
+  const [standaloneFlag, iosFlag, dismissedFlag] = clientFlags.split(':');
+  const isStandalone = standaloneFlag === '1';
+  const isIOS = iosFlag === '1';
+  const recentlyDismissed = dismissedFlag === '1';
 
   useEffect(() => {
     // === REGISTRO DEL SERVICE WORKER Y DETECCIÓN DE ACTUALIZACIÓN ===
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').then((registration) => {
-        // Al registrar, si hay un worker en espera, significa que hay actualización
-        if (registration.waiting) {
-          setWaitingWorker(registration.waiting);
-          setIsUpdateAvailable(true);
-          setShowBanner(true);
-        }
-
-        // Si se encuentra una actualización futura
-        registration.addEventListener('updatefound', () => {
-          const newWorker = registration.installing;
-          if (newWorker) {
-            newWorker.addEventListener('statechange', () => {
-              // Si se instaló correctamente y hay un controlador anterior
-              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                setWaitingWorker(newWorker);
-                setIsUpdateAvailable(true);
-                setShowBanner(true);
-              }
-            });
+      navigator.serviceWorker
+        .register('/sw.js')
+        .then((registration) => {
+          if (registration.waiting) {
+            setWaitingWorker(registration.waiting);
+            setIsUpdateAvailable(true);
+            setDismissedInSession(false);
           }
-        });
-      }).catch((err) => console.log('Worker registration failed', err));
 
-      // Importante: Escuchamos cuando el service worker toma el control para recargar
+          registration.addEventListener('updatefound', () => {
+            const newWorker = registration.installing;
+            if (newWorker) {
+              newWorker.addEventListener('statechange', () => {
+                if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                  setWaitingWorker(newWorker);
+                  setIsUpdateAvailable(true);
+                  setDismissedInSession(false);
+                }
+              });
+            }
+          });
+        })
+        .catch((err) => console.log('Worker registration failed', err));
+
       let refreshing = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (!refreshing) {
-            refreshing = true;
-            window.location.reload();
+          refreshing = true;
+          window.location.reload();
         }
       });
     }
 
-    // === LÓGICA DE INSTALACIÓN PWA ===
-    // 1. Check if already installed / standalone
-    const isStandalone = window.matchMedia('(display-mode: standalone)').matches || ('standalone' in window.navigator && (window.navigator as any).standalone === true);
-    
-    // Si hay actualización pendiente, queremos mostrar el banner aunque esté en modo standalone
-    if (isStandalone && !isUpdateAvailable) {
+    if (isStandalone || recentlyDismissed || isUpdateAvailable) {
       return;
     }
 
-    // 2. Check if dismissed recently (24 hours) - Sólo aplica para la instalación.
-    const dismissedTime = localStorage.getItem('pwa_banner_dismissed');
-    if (dismissedTime && !isUpdateAvailable) {
-      const timePassed = Date.now() - parseInt(dismissedTime, 10);
-      if (timePassed < 24 * 60 * 60 * 1000) {
-        return;
-      }
-    }
-
-    // Si ya sabemos que hay una actualización, devolvemos temprano para no sobreescribir con lógica de instalación
-    if (isUpdateAvailable) return;
-
-    // 3. Detect iOS for manual instructions
-    const ua = window.navigator.userAgent;
-    const isIOSDevice = /iPad|iPhone|iPod/.test(ua) && !(window as any).MSStream;
-    setIsIOS(isIOSDevice);
-
-    if (isIOSDevice && !isStandalone) {
-      setShowBanner(true);
-    }
-
-    // 4. Listen for beforeinstallprompt
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
-      setDeferredPrompt(e);
-      if (!isStandalone) setShowBanner(true);
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
     };
-  }, [isUpdateAvailable]);
+  }, [isStandalone, recentlyDismissed, isUpdateAvailable]);
 
   const handleDismiss = () => {
     if (!isUpdateAvailable) {
-       localStorage.setItem('pwa_banner_dismissed', Date.now().toString());
+      try {
+        localStorage.setItem('pwa_banner_dismissed', Date.now().toString());
+      } catch {
+        // Ignorar si localStorage no está disponible
+      }
     }
-    setShowBanner(false);
+    setDismissedInSession(true);
   };
 
   const handleInstall = async () => {
     if (deferredPrompt) {
-      deferredPrompt.prompt();
+      await deferredPrompt.prompt();
       const { outcome } = await deferredPrompt.userChoice;
       if (outcome === 'accepted') {
-        setShowBanner(false);
+        setDismissedInSession(true);
       }
       setDeferredPrompt(null);
     }
@@ -135,6 +148,9 @@ export function InstallBanner() {
       waitingWorker.postMessage({ type: 'SKIP_WAITING' });
     }
   };
+
+  const shouldShowInstall = !isStandalone && !recentlyDismissed && (isIOS || deferredPrompt !== null);
+  const showBanner = !dismissedInSession && (isUpdateAvailable || shouldShowInstall);
 
   if (!showBanner) return null;
 
@@ -151,7 +167,7 @@ export function InstallBanner() {
             <p className="text-xs text-muted-foreground mt-0.5">{t('pwa.updateDesc')}</p>
           </div>
         </div>
-        
+
         <div className="flex items-center shrink-0 space-x-2">
           <Button size="sm" onClick={handleUpdate} className="rounded-full px-4 font-semibold shrink-0 bg-blue-600 hover:bg-blue-700 text-white">
             {t('pwa.updateButton') || 'Actualizar'}
@@ -183,7 +199,7 @@ export function InstallBanner() {
           )}
         </div>
       </div>
-      
+
       <div className="flex items-center shrink-0 space-x-2">
         {(!isIOS || deferredPrompt) && (
           <Button size="sm" onClick={handleInstall} className="rounded-full px-4 font-semibold shrink-0">

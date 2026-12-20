@@ -130,8 +130,8 @@ export async function getLocationFromCoords(
     if (!results || results.length === 0) return null;
 
     return normalizeLocation(results[0]);
-  } catch (error: any) {
-    console.error('[getLocationFromCoords] Error:', error.message);
+  } catch (error: unknown) {
+    console.error('[getLocationFromCoords] Error:', error instanceof Error ? error.message : String(error));
     return null;
   }
 }
@@ -193,7 +193,7 @@ export async function getCitySuggestions(
     if (!results || results.length === 0) return [];
 
     const seen = new Set<string>();
-    let suggestionsWithDistance: (CitySuggestion & { distance?: number })[] = [];
+    const suggestionsWithDistance: (CitySuggestion & { distance?: number })[] = [];
 
     results.forEach(item => {
       const normalized = normalizeLocation(item);
@@ -220,9 +220,9 @@ export async function getCitySuggestions(
     }
 
     // Retornar solo el número solicitado de sugerencias
-    return suggestionsWithDistance.slice(0, count).map(({ distance, ...rest }) => rest);
-  } catch (error: any) {
-    console.error('[getCitySuggestions] Error:', error.message);
+    return suggestionsWithDistance.slice(0, count).map(({ name, lat, lon }) => ({ name, lat, lon }));
+  } catch (error: unknown) {
+    console.error('[getCitySuggestions] Error:', error instanceof Error ? error.message : String(error));
     return [];
   }
 }
@@ -256,8 +256,8 @@ export async function getLocationFromQuery(
     if (!results || results.length === 0) return null;
 
     return normalizeLocation(results[0]);
-  } catch (error: any) {
-    console.error('[getLocationFromQuery] Error:', error.message);
+  } catch (error: unknown) {
+    console.error('[getLocationFromQuery] Error:', error instanceof Error ? error.message : String(error));
     return null;
   }
 }

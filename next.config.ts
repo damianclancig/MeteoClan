@@ -17,10 +17,6 @@ const contentSecurityPolicy = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
-  eslint: {
-    // Mantenido temporalmente hasta migrar a ESLint CLI flat config en Fase 3
-    ignoreDuringBuilds: true,
-  },
   images: {
     remotePatterns: [],
   },

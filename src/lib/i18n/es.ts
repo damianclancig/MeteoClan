@@ -243,4 +243,6 @@ const es = {
   },
 };
 
+export type Dictionary = typeof es;
+
 export default es;

@@ -23,7 +23,7 @@ interface PartlyCloudyIconProps {
 }
 
 import { AstroHero } from './AstroHero';
-import { isDayTime } from '@/utils/weather-utils';
+import { isDayTime } from '@/lib/weather-utils';
 
 /**
  * PartlyCloudyIcon - v2.00

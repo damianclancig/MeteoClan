@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type { Dictionary } from './es';
+
 const en = {
   appName: "MeteoClan",
   appTitle: "MeteoClan - AI Weather Forecast",
@@ -129,16 +131,12 @@ const en = {
     partly_cloudy: "Partly cloudy",
     overcast: "Overcast",
     depositing_rime_fog: "Depositing rime fog",
-    drizzle_light: "Drizzle: Light",
-    drizzle_moderate: "Drizzle: Moderate",
-    drizzle_dense: "Drizzle: Dense",
     freezing_drizzle_light: "Freezing drizzle: Light",
     freezing_drizzle_dense: "Freezing drizzle: Dense",
     rain_light: "Light rain",
     rain_moderate: "Moderate rain",
     rain_heavy: "Heavy rain",
     rain_slight: "Rain: Slight",
-    rain_moderate_owm: "Rain: Moderate",
     freezing_rain_light: "Freezing rain: Light",
     freezing_rain_heavy: "Freezing rain: Heavy",
     snow_fall_slight: "Snow fall: Slight",
@@ -161,7 +159,6 @@ const en = {
     waxing_gibbous: "Waxing Gibbous",
     full_moon: "Full Moon",
     waning_gibbous: "Waning Gibbous",
-    gibbous: "Waning Gibbous",
     third_quarter: "Third Quarter",
     waning_crescent: "Waning Crescent",
   },
@@ -246,6 +243,6 @@ const en = {
     toggle_sidebar: "Toggle Sidebar",
     mercadopago_logo: "Mercado Pago Logo",
   },
-};
+} satisfies Dictionary;
 
 export default en;

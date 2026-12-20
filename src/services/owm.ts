@@ -86,8 +86,9 @@ export async function getWeatherData(location: NormalizedLocation): Promise<Weat
     console.log(`[getWeatherData] Cache STALE detectado (${dataAgeSec}s viejo). Bloqueando envío a UI y obteniendo datos frescos directos...`);
     try {
       rawData = await fetchRawDataFromOWM(lat, lon, apiKey);
-    } catch (e: any) {
-      console.warn(`[getWeatherData] ⚠️ Fetch forzado falló (Timeout/Network). Fallback a datos Stale (${dataAgeSec}s): ${e.message}`);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.warn(`[getWeatherData] ⚠️ Fetch forzado falló (Timeout/Network). Fallback a datos Stale (${dataAgeSec}s): ${msg}`);
       // rawData mantiene el valor Stale original
     }
   }

@@ -22,9 +22,16 @@ import {
   getCitySuggestions as fetchCitySuggestions,
   getLocationFromCoords,
   getLocationFromQuery,
-  normalizeLocation,
 } from '@/services/geocoding';
 import { getWeatherData as fetchWeatherData } from '@/services/owm';
+
+export interface WeatherActionState {
+  message: string;
+  weatherData?: WeatherData;
+  normalizedLocation?: NormalizedLocation;
+  success: boolean;
+  errorDetail?: string | null;
+}
 
 // ============================================================
 // Acción principal: obtiene el clima orquestando geocoding + OWM
@@ -36,7 +43,10 @@ import { getWeatherData as fetchWeatherData } from '@/services/owm';
  * 2. Normalizar la ubicación para obtener un cityKey estable.
  * 3. Obtener el clima desde OWM One Call API 3.0 (vía Route Handler con caché).
  */
-export async function getWeather(prevState: any, formData: FormData): Promise<any> {
+export async function getWeather(
+  prevState: WeatherActionState,
+  formData: FormData
+): Promise<WeatherActionState> {
   const locationQuery = formData.get('location') as string | null;
   const latStr = formData.get('latitude') as string | null;
   const lonStr = formData.get('longitude') as string | null;
@@ -101,8 +111,8 @@ export async function getWeather(prevState: any, formData: FormData): Promise<an
       errorDetail: null,
     };
 
-  } catch (error: any) {
-    const errorDetail = error.message || 'Ocurrió un error desconocido.';
+  } catch (error: unknown) {
+    const errorDetail = error instanceof Error ? error.message : 'Ocurrió un error desconocido.';
     console.error(`[getWeather] Error:`, errorDetail);
     console.error(`[getWeather] Raw error:`, error);
     return { ...prevState, success: false, message: 'fetchError', errorDetail };

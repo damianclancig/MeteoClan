@@ -18,6 +18,45 @@
 
 import React from 'react';
 
+interface MirroredFogProps {
+  url: string;
+  duration: string;
+  opacity: number;
+  delay: string;
+  anim: string;
+  blur?: string;
+  zIndex: number;
+}
+
+const MirroredFog: React.FC<MirroredFogProps> = ({
+  url, duration, opacity, delay, anim, blur = "2px", zIndex
+}) => {
+  const sheetStyle: React.CSSProperties = {
+    display: 'flex',
+    width: '200%',
+    height: '100%',
+    position: 'absolute',
+    animation: `${anim} ${duration} ease-in-out infinite`,
+    animationDelay: delay,
+    zIndex
+  };
+  const halfStyle: React.CSSProperties = {
+    width: '50%',
+    height: '100%',
+    backgroundImage: `url(${url})`,
+    backgroundSize: '100% 100%',
+    backgroundRepeat: 'no-repeat',
+    filter: `brightness(1.1) contrast(0.8) opacity(${opacity}) blur(${blur})`,
+  };
+
+  return (
+    <div style={sheetStyle}>
+      <div style={halfStyle} />
+      <div style={{ ...halfStyle, transform: 'scaleX(-1)' }} />
+    </div>
+  );
+};
+
 interface FogEffectProps {
   className?: string;
   delay?: string;
@@ -40,8 +79,8 @@ export const FogEffect: React.FC<FogEffectProps> = ({ className, delay = "0s", w
     extraFilter = ' sepia(0.6) hue-rotate(180deg) saturate(3) brightness(1.2)';
   }
 
-  const containerStyle: React.CSSProperties = {
-    position: 'absolute', 
+  const containerStyle = {
+    position: 'absolute',
     width: '250%', // Aumentado de 200% (+25%)
     left: '-45%',  // Recentrado para el nuevo ancho
     height: '125%', // Aumentado de 100% (+25%)
@@ -50,41 +89,10 @@ export const FogEffect: React.FC<FogEffectProps> = ({ className, delay = "0s", w
     // Máscara compuesta adaptada al nuevo tamaño
     maskImage: 'radial-gradient(ellipse 100% 85% at center, black 30%, transparent 95%), linear-gradient(to right, transparent, black 25%, black 75%, transparent), linear-gradient(to bottom, transparent, black 15%)',
     WebkitMaskImage: 'radial-gradient(ellipse 100% 85% at center, black 30%, transparent 95%), linear-gradient(to right, transparent, black 25%, black 75%, transparent), linear-gradient(to bottom, transparent, black 15%)',
-    // @ts-ignore
     WebkitMaskComposite: 'source-in',
-    // @ts-ignore
     maskComposite: 'intersect',
     filter: `blur(0.5px)${extraFilter}`
-  };
-
-  const MirroredFog: React.FC<{ url: string; duration: string; opacity: number; delay: string; anim: string; blur?: string; zIndex: number }> = ({ 
-    url, duration, opacity, delay, anim, blur = "2px", zIndex 
-  }) => {
-    const sheetStyle: React.CSSProperties = {
-      display: 'flex',
-      width: '200%',
-      height: '100%',
-      position: 'absolute',
-      animation: `${anim} ${duration} ease-in-out infinite`,
-      animationDelay: delay,
-      zIndex
-    };
-    const halfStyle: React.CSSProperties = {
-      width: '50%',
-      height: '100%',
-      backgroundImage: `url(${url})`,
-      backgroundSize: '100% 100%',
-      backgroundRepeat: 'no-repeat',
-      filter: `brightness(1.1) contrast(0.8) opacity(${opacity}) blur(${blur})`,
-    };
-
-    return (
-      <div style={sheetStyle}>
-        <div style={halfStyle} />
-        <div style={{ ...halfStyle, transform: 'scaleX(-1)' }} />
-      </div>
-    );
-  };
+  } as React.CSSProperties;
 
   return (
     <div className={className} style={containerStyle}>

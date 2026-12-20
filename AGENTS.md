@@ -9,15 +9,17 @@ Guía operativa y reglas de arquitectura para todos los agentes que trabajen en 
 MeteoClan es una aplicación meteorológica **pública** (sin autenticación de usuarios ni base de datos) con paisajes dinámicos generados por IA, animaciones atmosféricas, PWA y soporte multi-idioma (`es`, `en`, `pt`).
 
 - **Hosting y producción**: **Vercel** (Serverless Functions en Node.js + Edge CDN, `@vercel/analytics` y `@vercel/speed-insights`). No se despliega en Firebase Hosting/Functions.
-- **Framework**: Next.js `15.5.x` (App Router, Server Actions, Route Handlers) + React `18.3.x`.
+- **Framework**: Next.js `16.5.x` (App Router, Server Actions, Route Handlers, Turbopack) + React `19.3.x`.
 - **Lenguaje**: TypeScript `5` (`strict: true`, alias `@/*` → `./src/*`).
 - **Estilos y UI**: Tailwind CSS `3.4`, Radix UI / shadcn (`src/components/ui/`), `lucide-react`.
 - **Datos y Media**: OpenWeatherMap One Call API 3.0 & Geocoding, `sharp` (optimización WebP en servidor).
+- **Gestor de paquetes**: `pnpm` (`packageManager` fijado en `package.json` con `pnpm-lock.yaml`; no mezclar con `package-lock.json`).
 - **Comandos clave**:
-  - `npm run dev` — servidor de desarrollo en puerto `9002` (`--turbopack`).
-  - `npm run typecheck` — validación real de TypeScript (`tsc --noEmit`).
-  - `npm run build` — build de producción.
-- **Advertencia de verificación**: `next.config.ts` ya valida TypeScript en `npm run build`, pero mantiene `eslint.ignoreDuringBuilds: true` temporalmente porque ESLint aún no tiene configuración inicializada. Ejecuta siempre `npm run typecheck` tras modificar código.
+  - `pnpm dev` — servidor de desarrollo en puerto `9002`.
+  - `pnpm typecheck` — validación de TypeScript (`tsc --noEmit`).
+  - `pnpm lint` — ESLint CLI flat config (`eslint.config.mjs`).
+  - `pnpm build` — build de producción (valida TypeScript automáticamente).
+- **Verificación obligatoria**: tras modificar código, ejecuta siempre `pnpm typecheck` y `pnpm lint` (y `pnpm build` cuando cambies configuración, rutas o dependencias).
 - **Licencia**: Apache 2.0. Todo archivo `.ts` / `.tsx` nuevo en `src/` debe incluir el encabezado estándar `Copyright 2026 Clancig FullstackWeb` (Apache License 2.0) que ya utilizan los archivos del repositorio.
 
 ---
@@ -32,7 +34,7 @@ MeteoClan es una aplicación meteorológica **pública** (sin autenticación de 
   - `src/services/`: acceso a APIs externas y persistencia local (`owm.ts`, `geocoding.ts`).
   - `src/lib/`: tipos, utilidades puras, diccionarios i18n, prompts IA y códigos meteorológicos.
   - `src/app/actions.ts` y `src/app/api/`: límites servidor/cliente (Server Actions y Route Handlers).
-- **Consolidación de utilidades**: agrega nuevas utilidades meteorológicas en `src/lib/weather-utils.ts`; evita ampliar la duplicación existente en `src/utils/weather-utils.ts`.
+- **Utilidades centralizadas**: toda utilidad meteorológica y helper de iconos reside en `src/lib/weather-utils.ts` (no recrear `src/utils/`).
 
 ### Next.js App Router, Caché y Seguridad
 - **Server Components por defecto**: añade `'use client'` únicamente cuando el componente requiera hooks de React, eventos o APIs del navegador (`localStorage`, `navigator.geolocation`, `window`).
@@ -55,7 +57,7 @@ MeteoClan es una aplicación meteorológica **pública** (sin autenticación de 
 - **Sistema propio del proyecto**:
   - Diccionarios TypeScript en `src/lib/i18n/es.ts`, `src/lib/i18n/en.ts` y `src/lib/i18n/pt.ts`, centralizados en `src/lib/i18n/index.ts`.
   - Consumo en cliente vía `useTranslation()` (`src/hooks/use-translation.ts`), con interpolación `{variable}`.
-- **Paridad obligatoria**: al agregar o renombrar cualquier clave, actualiza simultáneamente `es.ts`, `en.ts` y `pt.ts`. Si una traducción requiere revisión posterior, marca la línea con `// TODO: Review translation`.
+- **Paridad obligatoria (enforced por TypeScript)**: `es.ts` exporta `type Dictionary = typeof es`, y `en.ts` y `pt.ts` validan `satisfies Dictionary`. Al agregar o renombrar cualquier clave, actualiza simultáneamente `es.ts`, `en.ts` y `pt.ts`. Si una traducción requiere revisión posterior, marca la línea con `// TODO: Review translation`.
 - **Hidratación SSR**: mantén `defaultLocale = 'es'` como base inicial en servidor (`src/app/page.tsx` y `src/app/layout.tsx`) para evitar *hydration mismatch* antes de leer `localStorage` o `navigator.language` en `TranslationProvider`.
 - **Formateo localizado**: utiliza `Intl.DateTimeFormat` e `Intl.NumberFormat` según el `locale` activo para fechas, horas y métricas meteorológicas (°C/°F, km/h, hPa, %).
 
@@ -93,3 +95,21 @@ Sigue **Conventional Commits** en inglés:
   2. **Fallback a cambios sin *stage***: si no hay nada en *staged*, inspecciona todos los cambios pendientes (`git status -s` para incluir archivos nuevos sin seguimiento `??` + `git diff` para modificados/eliminados).
   3. **Solo lectura**: nunca ejecutes `git add` ni `git commit` salvo instrucción explícita del usuario.
   4. **Regla de respuesta**: responde **únicamente** con el título del commit en una sola línea (sin explicaciones ni bloques de código).
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

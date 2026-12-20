@@ -14,17 +14,18 @@
  * limitations under the License.
  */
 
+import type { HTMLAttributes, ReactNode } from 'react';
 import { cn } from "@/lib/utils";
+
+interface GlassCardProps extends HTMLAttributes<HTMLDivElement> {
+  children: ReactNode;
+}
 
 export function GlassCard({
   children,
   className,
   ...props
-}: {
-  children: React.ReactNode;
-  className?: string;
-  [key: string]: any;
-}) {
+}: GlassCardProps) {
   return (
     <div
       className={cn(

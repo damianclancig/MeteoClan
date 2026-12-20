@@ -17,8 +17,8 @@
 'use client';
 
 import type { WeatherData, DailyForecast, CurrentWeather, HourlyForecast, NormalizedLocation } from '@/lib/types';
-import { getWeather } from '@/app/actions';
-import { dictionaries, Locale, defaultLocale } from '@/lib/i18n';
+import { getWeather, type WeatherActionState } from '@/app/actions';
+import type { Locale } from '@/lib/i18n';
 import { useToast } from '@/hooks/use-toast';
 import { useTranslation } from '@/hooks/use-translation';
 import { useState, useEffect, useCallback, useActionState, useRef } from 'react';
@@ -44,13 +44,7 @@ import { cn } from '@/lib/utils';
 import { getCachedLocation, setCachedLocation } from '@/services/geocoding';
 import { InstallBanner } from '@/components/pwa/install-banner';
 
-type FormState = {
-  message: string;
-  weatherData?: WeatherData;
-  normalizedLocation?: NormalizedLocation;
-  success: boolean;
-  errorDetail?: string;
-};
+type FormState = WeatherActionState;
 
 const initialState: FormState = {
   message: '',
@@ -134,11 +128,11 @@ const LoadingDisplay = () => (
   </div>
 );
 
-export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
-  const [state, formAction] = useActionState(getWeather, initialState);
+export function WeatherMain({ initialLocale: _initialLocale }: { initialLocale?: Locale }) {
   const { t, locale } = useTranslation();
 
   const [weatherData, setWeatherData] = useState<WeatherData | null>(null);
+  const weatherDataRef = useRef<WeatherData | null>(null);
   const [displayData, setDisplayData] = useState<DisplayWeather | null>(null);
   const [hourlyData, setHourlyData] = useState<HourlyForecast[]>([]);
   const [selectedDayId, setSelectedDayId] = useState<string | null>('today');
@@ -146,17 +140,31 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<FormState | null>(null);
   const [backgroundImage, setBackgroundImage] = useState<string>('');
-
-
-  const parseDateStringForMoon = (dt: string | number) => {
-    const dtStr = String(dt);
-    if (!dtStr.includes('T')) {
-      return new Date(`${dtStr}T12:00:00Z`);
-    }
-    return new Date(dtStr);
-  };
-
   const [lastUpdated, setLastUpdated] = useState<string>('');
+
+  const [, formAction] = useActionState(async (prev: WeatherActionState, formData: FormData) => {
+    const next = await getWeather(prev, formData);
+    if (next.success && next.weatherData) {
+      weatherDataRef.current = next.weatherData;
+      setWeatherData(next.weatherData);
+      setDisplayData(next.weatherData.current);
+      setHourlyData(next.weatherData.hourly);
+      setSelectedDayId('today');
+      setError(null);
+      setLastUpdated(next.weatherData.lastUpdated);
+      setIsLoading(false);
+
+      if (next.normalizedLocation) {
+        setCachedLocation(next.normalizedLocation);
+      }
+    } else if (!next.success && next.message) {
+      if (!(next.message === 'noLocationProvided' && weatherDataRef.current)) {
+        setError(next);
+      }
+      setIsLoading(false);
+    }
+    return next;
+  }, initialState);
 
   const [contentVisible, setContentVisible] = useState(true);
 
@@ -294,28 +302,6 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
     );
   }, [submitInitialForm]);
 
-  // Reaccionar al resultado del server action
-  useEffect(() => {
-    if (state.success && state.weatherData) {
-      setWeatherData(state.weatherData);
-      setDisplayData(state.weatherData.current);
-      setHourlyData(state.weatherData.hourly);
-      setSelectedDayId('today');
-      setError(null);
-      setLastUpdated(state.weatherData.lastUpdated);
-      setIsLoading(false);
-
-      // Persistir la ubicación normalizada en localStorage para futuras visitas
-      if (state.normalizedLocation) {
-        setCachedLocation(state.normalizedLocation);
-      }
-    } else if (!state.success && state.message) {
-      if (state.message === 'noLocationProvided' && weatherData) return;
-      setError(state);
-      setIsLoading(false);
-    }
-  }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // Auto-refresh al volver del segundo plano (PWA / Tab Background)
   useEffect(() => {
     const handleAutoRefresh = () => {
@@ -349,19 +335,19 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
   const [isBackgroundLoading, setIsBackgroundLoading] = useState(false);
   const lastBackgroundUrlRef = useRef<string>('');
 
+  const currentLocation = weatherData?.current?.location;
+  const currentCondition = weatherData?.current?.description; // Clave de traducción (ej: 'clear_sky')
+  const currentMain = weatherData?.current?.main; // Categoría principal (ej: 'Clear')
+
   // Construir URL canónica del fondo IA (WebP binario cacheado en Vercel Edge CDN)
   useEffect(() => {
-    const location = weatherData?.current?.location;
-    const condition = weatherData?.current?.description; // Clave de traducción (ej: 'clear_sky')
-    const main = weatherData?.current?.main; // Categoría principal (ej: 'Clear')
-
-    if (location && condition) {
+    if (currentLocation && currentCondition) {
       const device = window.innerWidth < 768 ? 'mobile' : 'desktop';
       const params = new URLSearchParams({
-        city: location.trim().toLowerCase(),
-        condition,
+        city: currentLocation.trim().toLowerCase(),
+        condition: currentCondition,
         device,
-        main: main || 'default',
+        main: currentMain || 'default',
       });
 
       const nextUrl = `/api/ai-background?${params.toString()}`;
@@ -371,7 +357,7 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
         setBackgroundImage(nextUrl);
       }
     }
-  }, [weatherData?.current?.location, weatherData?.current?.description, weatherData?.current?.main]);
+  }, [currentLocation, currentCondition, currentMain]);
 
   const latitudeForMoon = weatherData?.latitude;
   const owmRawDaily = weatherData?.owmRawDaily;
@@ -480,14 +466,14 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
                     {showDevToolbar && (
                       <div className="w-full flex flex-wrap items-center justify-center gap-3 mt-2 mb-2 animate-in fade-in duration-300">
                         <div className="flex bg-white/5 backdrop-blur-md rounded-full border border-white/10 p-0.5">
-                          {[
+                          {([
                             { id: 'auto', label: 'Auto' },
                             { id: 'day', label: '☀️' },
                             { id: 'night', label: '🌙' }
-                          ].map((mode) => (
+                          ] as const).map((mode) => (
                             <button
                               key={mode.id}
-                              onClick={() => setTestMode(prev => ({ ...prev, astro: mode.id as any }))}
+                              onClick={() => setTestMode(prev => ({ ...prev, astro: mode.id }))}
                               className={cn(
                                 "px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase transition-all duration-300",
                                 testMode.astro === mode.id 
