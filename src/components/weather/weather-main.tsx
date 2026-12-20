@@ -16,10 +16,9 @@
 
 'use client';
 
-import type { WeatherData, DailyForecast, CurrentWeather, HourlyForecast, NormalizedLocation } from '@/lib/types';
-import { getWeather } from '@/app/actions';
-import { generateCityBackgroundAction } from '@/app/ai-actions';
-import { dictionaries, Locale, defaultLocale } from '@/lib/i18n';
+import type { WeatherData, DailyForecast, CurrentWeather, HourlyForecast, NormalizedLocation, LocationSource } from '@/lib/types';
+import { getWeather, type WeatherActionState } from '@/app/actions';
+import type { Locale } from '@/lib/i18n';
 import { useToast } from '@/hooks/use-toast';
 import { useTranslation } from '@/hooks/use-translation';
 import { useState, useEffect, useCallback, useActionState, useRef } from 'react';
@@ -42,21 +41,47 @@ import {
   AccordionTrigger,
 } from '@/components/ui/accordion';
 import { cn } from '@/lib/utils';
-import { getCachedLocation, setCachedLocation } from '@/services/geocoding';
+import { getCachedLocation, setCachedLocation, getDistanceKm } from '@/services/geocoding';
 import { InstallBanner } from '@/components/pwa/install-banner';
 
-type FormState = {
-  message: string;
-  weatherData?: WeatherData;
-  normalizedLocation?: NormalizedLocation;
-  success: boolean;
-  errorDetail?: string;
-};
+type FormState = WeatherActionState;
 
 const initialState: FormState = {
   message: '',
   success: false,
 };
+
+const GPS_MOVEMENT_THRESHOLD_KM = 1.5;
+const RESUME_GPS_COOLDOWN_MS = 60_000;
+const STALE_WEATHER_MINUTES = 30;
+
+const AUTO_GPS_OPTIONS: PositionOptions = {
+  enableHighAccuracy: false,
+  timeout: 4500,
+  maximumAge: 60_000,
+};
+
+const MANUAL_GPS_OPTIONS: PositionOptions = {
+  enableHighAccuracy: false,
+  timeout: 8000,
+  maximumAge: 0,
+};
+
+function isWithinCachedGpsAnchor(
+  location: NormalizedLocation | null,
+  gpsLat: number,
+  gpsLon: number
+): location is NormalizedLocation {
+  if (
+    !location ||
+    location.source !== 'gps' ||
+    typeof location.gpsLat !== 'number' ||
+    typeof location.gpsLon !== 'number'
+  ) {
+    return false;
+  }
+  return getDistanceKm(gpsLat, gpsLon, location.gpsLat, location.gpsLon) < GPS_MOVEMENT_THRESHOLD_KM;
+}
 
 const TEST_OPTIONS = [
   { value: 'real', label: '--- DATOS REALES ---' },
@@ -135,29 +160,94 @@ const LoadingDisplay = () => (
   </div>
 );
 
-export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
-  const [state, formAction] = useActionState(getWeather, initialState);
+export function WeatherMain({ initialLocale: _initialLocale }: { initialLocale?: Locale }) {
   const { t, locale } = useTranslation();
 
   const [weatherData, setWeatherData] = useState<WeatherData | null>(null);
+  const weatherDataRef = useRef<WeatherData | null>(null);
   const [displayData, setDisplayData] = useState<DisplayWeather | null>(null);
   const [hourlyData, setHourlyData] = useState<HourlyForecast[]>([]);
   const [selectedDayId, setSelectedDayId] = useState<string | null>('today');
 
   const [isLoading, setIsLoading] = useState(true);
+  const isLoadingRef = useRef(true);
+  const activeLocationRef = useRef<NormalizedLocation | null>(null);
+  const isFetchingRef = useRef(false);
+  const isResumeCheckInFlightRef = useRef(false);
+  const locationRequestIdRef = useRef(0);
+  const lastGpsCheckAtRef = useRef(0);
+
+  const updateLoading = useCallback((nextLoading: boolean) => {
+    isLoadingRef.current = nextLoading;
+    setIsLoading(nextLoading);
+  }, []);
+
   const [error, setError] = useState<FormState | null>(null);
   const [backgroundImage, setBackgroundImage] = useState<string>('');
-
-
-  const parseDateStringForMoon = (dt: string | number) => {
-    const dtStr = String(dt);
-    if (!dtStr.includes('T')) {
-      return new Date(`${dtStr}T12:00:00Z`);
-    }
-    return new Date(dtStr);
-  };
-
   const [lastUpdated, setLastUpdated] = useState<string>('');
+
+  const [, formAction] = useActionState(async (prev: WeatherActionState, formData: FormData) => {
+    const rawSource = formData.get('locationSource');
+    const source: LocationSource =
+      rawSource === 'gps' || rawSource === 'fallback' || rawSource === 'manual'
+        ? rawSource
+        : 'manual';
+
+    const rawGpsLat = formData.get('gpsLat');
+    const rawGpsLon = formData.get('gpsLon');
+    const parsedGpsLat = typeof rawGpsLat === 'string' && rawGpsLat !== '' ? Number(rawGpsLat) : NaN;
+    const parsedGpsLon = typeof rawGpsLon === 'string' && rawGpsLon !== '' ? Number(rawGpsLon) : NaN;
+
+    // Eliminar metadatos exclusivos del cliente antes de invocar el Server Action
+    formData.delete('locationSource');
+    formData.delete('gpsLat');
+    formData.delete('gpsLon');
+
+    if (source === 'manual') {
+      // Invalidar cualquier consulta GPS en curso para que no pise una búsqueda manual
+      locationRequestIdRef.current += 1;
+    }
+
+    isFetchingRef.current = true;
+    try {
+      const next = await getWeather(prev, formData);
+      if (next.success && next.weatherData) {
+        weatherDataRef.current = next.weatherData;
+        setWeatherData(next.weatherData);
+        setDisplayData(next.weatherData.current);
+        setHourlyData(next.weatherData.hourly);
+        setSelectedDayId('today');
+        setError(null);
+        setLastUpdated(next.weatherData.lastUpdated);
+        updateLoading(false);
+
+        if (next.normalizedLocation) {
+          const locationToStore: NormalizedLocation =
+            source === 'gps' && Number.isFinite(parsedGpsLat) && Number.isFinite(parsedGpsLon)
+              ? {
+                  ...next.normalizedLocation,
+                  source: 'gps',
+                  gpsLat: parsedGpsLat,
+                  gpsLon: parsedGpsLon,
+                }
+              : {
+                  ...next.normalizedLocation,
+                  source,
+                };
+          activeLocationRef.current = locationToStore;
+          setCachedLocation(locationToStore);
+        }
+      } else if (!next.success && next.message) {
+        if (!(next.message === 'noLocationProvided' && weatherDataRef.current)) {
+          setError(next);
+        }
+        updateLoading(false);
+      }
+      return next;
+    } finally {
+      isFetchingRef.current = false;
+    }
+  }, initialState);
 
   const [contentVisible, setContentVisible] = useState(true);
 
@@ -197,26 +287,38 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
       const lonInput = form.elements.namedItem('longitude') as HTMLInputElement;
       const locInput = form.elements.namedItem('location') as HTMLInputElement;
       const cityKeyInput = form.elements.namedItem('cityKey') as HTMLInputElement;
+      const sourceInput = form.elements.namedItem('locationSource') as HTMLInputElement;
+      const gpsLatInput = form.elements.namedItem('gpsLat') as HTMLInputElement;
+      const gpsLonInput = form.elements.namedItem('gpsLon') as HTMLInputElement;
 
       if (options?.normalizedLocation) {
         // Usar ubicación normalizada (desde localStorage o server action previo)
-        const { lat, lon, cityKey, displayName } = options.normalizedLocation;
+        const { lat, lon, cityKey, displayName, source, gpsLat, gpsLon } = options.normalizedLocation;
         latInput.value = lat.toString();
         lonInput.value = lon.toString();
         locInput.value = displayName;
         cityKeyInput.value = cityKey;
+        sourceInput.value = source ?? 'fallback';
+        gpsLatInput.value = gpsLat !== undefined ? gpsLat.toString() : '';
+        gpsLonInput.value = gpsLon !== undefined ? gpsLon.toString() : '';
       } else if (options?.lat !== undefined && options?.lon !== undefined) {
         // GPS crudo: se normalizará en el server action
         latInput.value = options.lat.toString();
         lonInput.value = options.lon.toString();
         locInput.value = '';
         cityKeyInput.value = '';
+        sourceInput.value = 'gps';
+        gpsLatInput.value = options.lat.toString();
+        gpsLonInput.value = options.lon.toString();
       } else {
         // Fallback: búsqueda por nombre de ciudad
         locInput.value = 'New York';
         latInput.value = '';
         lonInput.value = '';
         cityKeyInput.value = '';
+        sourceInput.value = 'fallback';
+        gpsLatInput.value = '';
+        gpsLonInput.value = '';
       }
 
       form.requestSubmit();
@@ -253,138 +355,199 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
   const { toast } = useToast();
 
   const handleRefreshLocation = useCallback(() => {
-    setIsLoading(true);
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      toast({
+        title: t('errorTitle'),
+        description: t('geolocationError'),
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    const requestId = ++locationRequestIdRef.current;
+    updateLoading(true);
+
     navigator.geolocation.getCurrentPosition(
       position => {
+        lastGpsCheckAtRef.current = Date.now();
+        if (requestId !== locationRequestIdRef.current) return;
+
         submitInitialForm({
           lat: position.coords.latitude,
           lon: position.coords.longitude,
         });
       },
       () => {
-        setIsLoading(false);
+        lastGpsCheckAtRef.current = Date.now();
+        if (requestId !== locationRequestIdRef.current) return;
+
+        updateLoading(false);
         toast({
           title: t('errorTitle'),
           description: t('geolocationError'),
           variant: 'destructive',
         });
-      }
+      },
+      MANUAL_GPS_OPTIONS
     );
-  }, [submitInitialForm, toast, t]);
+  }, [submitInitialForm, toast, t, updateLoading]);
 
-  // Carga inicial: intentar localStorage → GPS → fallback
+  // Carga inicial: GPS primero (con timeout acotado) → fallback localStorage → fallback New York
   useEffect(() => {
     if (isInitialFetchDone.current) return;
     isInitialFetchDone.current = true;
 
-    // Verificar si hay una ubicación normalizada guardada en localStorage
     const cachedLocation = getCachedLocation();
-    if (cachedLocation) {
-      submitInitialForm({ normalizedLocation: cachedLocation });
+    const fallbackToCachedOrDefault = () => {
+      if (cachedLocation) {
+        submitInitialForm({ normalizedLocation: cachedLocation });
+      } else {
+        submitInitialForm(); // Fallback: New York
+      }
+    };
+
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      fallbackToCachedOrDefault();
       return;
     }
 
-    // Si no hay caché, intentar geolocalización GPS
+    const requestId = ++locationRequestIdRef.current;
+
     navigator.geolocation.getCurrentPosition(
-      position =>
-        submitInitialForm({
-          lat: position.coords.latitude,
-          lon: position.coords.longitude,
-        }),
-      () => submitInitialForm() // Fallback: New York
+      position => {
+        lastGpsCheckAtRef.current = Date.now();
+        if (requestId !== locationRequestIdRef.current) return;
+
+        const { latitude, longitude } = position.coords;
+        if (isWithinCachedGpsAnchor(cachedLocation, latitude, longitude)) {
+          // Sigue en la misma zona (< 1.5 km del ancla GPS): reutilizar caché sin Reverse Geocoding
+          submitInitialForm({ normalizedLocation: cachedLocation });
+          return;
+        }
+
+        submitInitialForm({ lat: latitude, lon: longitude });
+      },
+      () => {
+        lastGpsCheckAtRef.current = Date.now();
+        if (requestId !== locationRequestIdRef.current) return;
+
+        fallbackToCachedOrDefault();
+      },
+      AUTO_GPS_OPTIONS
     );
   }, [submitInitialForm]);
 
-  // Reaccionar al resultado del server action
+  // Reanudación desde segundo plano (PWA / Tab Background): valida desplazamiento GPS y frescura
   useEffect(() => {
-    if (state.success && state.weatherData) {
-      setWeatherData(state.weatherData);
-      setDisplayData(state.weatherData.current);
-      setHourlyData(state.weatherData.hourly);
-      setSelectedDayId('today');
-      setError(null);
-      setLastUpdated(state.weatherData.lastUpdated);
-      setIsLoading(false);
-
-      // Persistir la ubicación normalizada en localStorage para futuras visitas
-      if (state.normalizedLocation) {
-        setCachedLocation(state.normalizedLocation);
+    const handleVisibilityChange = () => {
+      if (
+        document.visibilityState !== 'visible' ||
+        !weatherDataRef.current ||
+        isLoadingRef.current ||
+        isFetchingRef.current ||
+        isResumeCheckInFlightRef.current
+      ) {
+        return;
       }
-    } else if (!state.success && state.message) {
-      if (state.message === 'noLocationProvided' && weatherData) return;
-      setError(state);
-      setIsLoading(false);
-    }
-  }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Auto-refresh al volver del segundo plano (PWA / Tab Background)
-  useEffect(() => {
-    const handleAutoRefresh = () => {
-      if (document.visibilityState === 'visible' && weatherData && !isLoading) {
-        const lastUpdate = new Date(weatherData.lastUpdated).getTime();
-        const now = Date.now();
-        const diffMins = (now - lastUpdate) / (1000 * 60);
+      const lastUpdate = new Date(weatherDataRef.current.lastUpdated).getTime();
+      const diffMins = (Date.now() - lastUpdate) / (1000 * 60);
+      const isStale = diffMins > STALE_WEATHER_MINUTES;
+      const activeLocation = activeLocationRef.current ?? getCachedLocation();
 
-        if (diffMins > 30) {
-          console.log(`[WeatherMain] Datos expirados (${Math.round(diffMins)} min). Refrescando...`);
-          setIsLoading(true);
-          const cachedLocation = getCachedLocation();
-          if (cachedLocation) {
-            submitInitialForm({ normalizedLocation: cachedLocation });
-          } else {
-            handleRefreshLocation();
-          }
-        }
+      // Respetar búsquedas manuales recientes para no pisar la ciudad consultada al cambiar de app
+      if (activeLocation?.source === 'manual' && !isStale) {
+        return;
       }
-    };
 
-    window.addEventListener('visibilitychange', handleAutoRefresh);
-    window.addEventListener('focus', handleAutoRefresh);
+      // Evitar ráfagas de consultas GPS al alternar pestañas/apps en intervalos cortos
+      if (!isStale && Date.now() - lastGpsCheckAtRef.current < RESUME_GPS_COOLDOWN_MS) {
+        return;
+      }
 
-    return () => {
-      window.removeEventListener('visibilitychange', handleAutoRefresh);
-      window.removeEventListener('focus', handleAutoRefresh);
-    };
-  }, [weatherData, isLoading, submitInitialForm, handleRefreshLocation]);
-
-  const [isBackgroundLoading, setIsBackgroundLoading] = useState(false);
-
-  // Generar imagen de fondo con IA cuando cambia la ciudad o el clima
-  useEffect(() => {
-    const location = weatherData?.current?.location;
-    const condition = weatherData?.current?.description; // Clave de traducción (ej: 'clear_sky')
-    const main = weatherData?.current?.main; // Categoría principal (ej: 'Clear')
-
-    if (location && condition) {
-      const generate = async () => {
-        setIsBackgroundLoading(true);
-        try {
-          const device = window.innerWidth < 768 ? 'mobile' : 'desktop';
-          const params = new URLSearchParams({
-            city: location,
-            condition: condition,
-            main: main || '',
-            device: device
-          });
-
-          const response = await fetch(`/api/ai-background?${params.toString()}`);
-          const data = await response.json();
-
-          if (data.imageBase64) {
-            setBackgroundImage(data.imageBase64);
-          } else {
-            setBackgroundImage('');
-          }
-        } catch (e) {
-          console.error('Error generando imagen de fondo:', e);
-          setBackgroundImage('');
-        } finally {
-          setIsBackgroundLoading(false);
+      const refreshCurrentOrFallback = () => {
+        updateLoading(true);
+        if (activeLocation) {
+          submitInitialForm({ normalizedLocation: activeLocation });
+        } else {
+          submitInitialForm();
         }
       };
-      generate();
+
+      if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+        if (isStale) {
+          refreshCurrentOrFallback();
+        }
+        return;
+      }
+
+      isResumeCheckInFlightRef.current = true;
+      const requestId = ++locationRequestIdRef.current;
+
+      navigator.geolocation.getCurrentPosition(
+        position => {
+          isResumeCheckInFlightRef.current = false;
+          lastGpsCheckAtRef.current = Date.now();
+          if (requestId !== locationRequestIdRef.current || isFetchingRef.current) return;
+
+          const { latitude, longitude } = position.coords;
+          if (!isWithinCachedGpsAnchor(activeLocation, latitude, longitude)) {
+            updateLoading(true);
+            submitInitialForm({ lat: latitude, lon: longitude });
+            return;
+          }
+
+          if (isStale) {
+            updateLoading(true);
+            submitInitialForm({ normalizedLocation: activeLocation });
+          }
+        },
+        () => {
+          isResumeCheckInFlightRef.current = false;
+          lastGpsCheckAtRef.current = Date.now();
+          if (requestId !== locationRequestIdRef.current || isFetchingRef.current) return;
+
+          if (isStale) {
+            refreshCurrentOrFallback();
+          }
+        },
+        AUTO_GPS_OPTIONS
+      );
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [submitInitialForm, updateLoading]);
+
+  const [isBackgroundLoading, setIsBackgroundLoading] = useState(false);
+  const lastBackgroundUrlRef = useRef<string>('');
+
+  const currentLocation = weatherData?.current?.location;
+  const currentCondition = weatherData?.current?.description; // Clave de traducción (ej: 'clear_sky')
+  const currentMain = weatherData?.current?.main; // Categoría principal (ej: 'Clear')
+
+  // Construir URL canónica del fondo IA (WebP binario cacheado en Vercel Edge CDN)
+  useEffect(() => {
+    if (currentLocation && currentCondition) {
+      const device = window.innerWidth < 768 ? 'mobile' : 'desktop';
+      const params = new URLSearchParams({
+        city: currentLocation.trim().toLowerCase(),
+        condition: currentCondition,
+        device,
+        main: currentMain || 'default',
+      });
+
+      const nextUrl = `/api/ai-background?${params.toString()}`;
+      if (lastBackgroundUrlRef.current !== nextUrl) {
+        lastBackgroundUrlRef.current = nextUrl;
+        setIsBackgroundLoading(true);
+        setBackgroundImage(nextUrl);
+      }
     }
-  }, [weatherData?.current?.location, weatherData?.current?.description, weatherData?.current?.main]);
+  }, [currentLocation, currentCondition, currentMain]);
 
   const latitudeForMoon = weatherData?.latitude;
   const owmRawDaily = weatherData?.owmRawDaily;
@@ -411,6 +574,7 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
 
         {backgroundImage ? (
           <NextImage
+            key={backgroundImage}
             src={backgroundImage}
             alt={
               weatherData
@@ -423,7 +587,14 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
               isBackgroundLoading ? "opacity-0" : "opacity-100"
             )}
             priority
-            unoptimized={backgroundImage.startsWith('data:')}
+            unoptimized
+            onLoad={() => setIsBackgroundLoading(false)}
+            onError={() => {
+              setIsBackgroundLoading(false);
+              if (backgroundImage !== '/fallbacks/default.png') {
+                setBackgroundImage('/fallbacks/default.png');
+              }
+            }}
           />
         ) : (
           <div className="h-full w-full bg-background" />
@@ -444,12 +615,15 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
           <InstallBanner />
         </div>
 
-        {/* Formulario oculto para carga inicial - incluye campo cityKey */}
+        {/* Formulario oculto para carga inicial - incluye campo cityKey y metadatos de origen GPS */}
         <form ref={initialFetchFormRef} action={formAction} className="hidden">
           <input type="hidden" name="latitude" />
           <input type="hidden" name="longitude" />
           <input type="hidden" name="location" />
           <input type="hidden" name="cityKey" />
+          <input type="hidden" name="locationSource" />
+          <input type="hidden" name="gpsLat" />
+          <input type="hidden" name="gpsLon" />
         </form>
 
         {/* Main */}
@@ -485,14 +659,14 @@ export function WeatherMain({ initialLocale }: { initialLocale?: Locale }) {
                     {showDevToolbar && (
                       <div className="w-full flex flex-wrap items-center justify-center gap-3 mt-2 mb-2 animate-in fade-in duration-300">
                         <div className="flex bg-white/5 backdrop-blur-md rounded-full border border-white/10 p-0.5">
-                          {[
+                          {([
                             { id: 'auto', label: 'Auto' },
                             { id: 'day', label: '☀️' },
                             { id: 'night', label: '🌙' }
-                          ].map((mode) => (
+                          ] as const).map((mode) => (
                             <button
                               key={mode.id}
-                              onClick={() => setTestMode(prev => ({ ...prev, astro: mode.id as any }))}
+                              onClick={() => setTestMode(prev => ({ ...prev, astro: mode.id }))}
                               className={cn(
                                 "px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase transition-all duration-300",
                                 testMode.astro === mode.id 

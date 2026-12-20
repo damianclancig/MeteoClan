@@ -56,7 +56,9 @@ interface StormProps {
 
 function useLatestCallback<T extends (...args: never[]) => unknown>(cb: T): React.RefObject<T> {
   const ref = useRef(cb);
-  ref.current = cb;
+  useEffect(() => {
+    ref.current = cb;
+  });
   return ref;
 }
 
@@ -74,6 +76,8 @@ const BoltLayer: React.FC<{ bolt: BoltState }> = ({ bolt }) => {
       `}</style>
       <img
         src={bolt.asset}
+        alt=""
+        aria-hidden="true"
         className="absolute h-auto object-contain z-[8] pointer-events-none"
         style={{
           width: BOLT_SIZES[bolt.asset] ?? '240%',

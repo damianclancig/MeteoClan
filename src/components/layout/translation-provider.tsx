@@ -16,56 +16,92 @@
 
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useCallback, useSyncExternalStore, ReactNode } from 'react';
 import { dictionaries, Locale, defaultLocale } from '@/lib/i18n';
 
 interface TranslationContextType {
-    locale: Locale;
-    setLocale: (locale: Locale) => void;
+  locale: Locale;
+  setLocale: (locale: Locale) => void;
+}
+
+const LOCALE_STORAGE_KEY = 'meteoclan-locale';
+const localeListeners = new Set<() => void>();
+let manualLocaleOverride: Locale | null = null;
+
+function subscribeLocale(callback: () => void) {
+  localeListeners.add(callback);
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === LOCALE_STORAGE_KEY) callback();
+  };
+  window.addEventListener('storage', handleStorage);
+  return () => {
+    localeListeners.delete(callback);
+    window.removeEventListener('storage', handleStorage);
+  };
+}
+
+function getClientLocale(fallback: Locale): Locale {
+  if (manualLocaleOverride && manualLocaleOverride in dictionaries) {
+    return manualLocaleOverride;
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const urlLang = params.get('lang') as Locale | null;
+  if (urlLang && urlLang in dictionaries) {
+    return urlLang;
+  }
+
+  try {
+    const savedLocale = localStorage.getItem(LOCALE_STORAGE_KEY) as Locale | null;
+    if (savedLocale && savedLocale in dictionaries) {
+      return savedLocale;
+    }
+  } catch {
+    // localStorage puede estar deshabilitado en modo privado
+  }
+
+  if (navigator.language) {
+    const browserLang = navigator.language.split('-')[0] as Locale;
+    if (browserLang in dictionaries) {
+      return browserLang;
+    }
+  }
+
+  return fallback;
 }
 
 const TranslationContext = createContext<TranslationContextType | undefined>(undefined);
 
-export function TranslationProvider({ children, initialLocale }: { children: ReactNode, initialLocale?: Locale }) {
-    const [locale, setLocaleState] = useState<Locale>(initialLocale || defaultLocale);
+export function TranslationProvider({ children, initialLocale }: { children: ReactNode; initialLocale?: Locale }) {
+  const serverLocale = initialLocale || defaultLocale;
 
-    useEffect(() => {
-        // Run auto-detection if we don't have a forced language in URL (param lang)
-        // We now consider 'es' as the neutral starting point for hydration matching
-        const hasUrlParam = typeof window !== 'undefined' && window.location.search.includes('lang=');
+  const locale = useSyncExternalStore(
+    subscribeLocale,
+    () => getClientLocale(serverLocale),
+    () => serverLocale
+  );
 
-        if (!hasUrlParam) {
-            const savedLocale = typeof window !== 'undefined' ? localStorage.getItem('meteoclan-locale') as Locale : null;
+  const setLocale = useCallback((newLocale: Locale) => {
+    manualLocaleOverride = newLocale;
+    try {
+      localStorage.setItem(LOCALE_STORAGE_KEY, newLocale);
+    } catch {
+      // Ignorar si localStorage no está disponible
+    }
+    localeListeners.forEach(listener => listener());
+  }, []);
 
-            if (savedLocale && savedLocale in dictionaries) {
-                setLocaleState(savedLocale);
-            } else if (typeof window !== 'undefined' && navigator.language) {
-                const browserLang = navigator.language.split('-')[0] as Locale;
-                if (browserLang in dictionaries) {
-                    setLocaleState(browserLang);
-                }
-            }
-        }
-    }, [initialLocale]);
-
-    const setLocale = useCallback((newLocale: Locale) => {
-        setLocaleState(newLocale);
-        if (typeof window !== 'undefined') {
-            localStorage.setItem('meteoclan-locale', newLocale);
-        }
-    }, []);
-
-    return (
-        <TranslationContext.Provider value={{ locale, setLocale }}>
-            {children}
-        </TranslationContext.Provider>
-    );
+  return (
+    <TranslationContext.Provider value={{ locale, setLocale }}>
+      {children}
+    </TranslationContext.Provider>
+  );
 }
 
 export function useTranslationContext() {
-    const context = useContext(TranslationContext);
-    if (context === undefined) {
-        throw new Error('useTranslationContext must be used within a TranslationProvider');
-    }
-    return context;
+  const context = useContext(TranslationContext);
+  if (context === undefined) {
+    throw new Error('useTranslationContext must be used within a TranslationProvider');
+  }
+  return context;
 }

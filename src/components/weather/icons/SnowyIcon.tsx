@@ -17,7 +17,7 @@
 import React from 'react';
 import { SnowEffect } from '../SnowEffect';
 import { AstroHero } from './AstroHero';
-import { hasAstroPresence, isDayTime } from '@/utils/weather-utils';
+import { hasAstroPresence, isDayTime } from '@/lib/weather-utils';
 
 interface SnowyIconProps {
   pop: number;

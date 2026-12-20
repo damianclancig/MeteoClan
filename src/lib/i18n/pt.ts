@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import type { Dictionary } from './es';
+
 const pt = {
   appName: "MeteoClan",
   appTitle: "MeteoClan - Previsão do Tempo com IA",
@@ -241,6 +243,6 @@ const pt = {
     toggle_sidebar: "Alternar barra lateral",
     mercadopago_logo: "Logotipo do Mercado Pago",
   },
-};
+} satisfies Dictionary;
 
 export default pt;

@@ -17,26 +17,41 @@
 import { NextRequest, NextResponse } from 'next/server';
 import sharp from 'sharp';
 import { generateAIPrompt } from '@/lib/ai-prompt';
+import { owmIdToWeatherKey } from '@/lib/weather-codes';
 
-// Declarar explicitamente el runtime de Node.js para usar sharp
+// Declarar explícitamente el runtime de Node.js para usar sharp
 export const runtime = 'nodejs';
-
-// Caché en memoria (Persiste mientras el proceso esté caliente)
-const aiCache = new Map<string, string>();
 
 // Timeout para proveedores externos (ms)
 const PROVIDER_TIMEOUT_MS = 20000;
 
+// Límites y listas blancas para prevenir prompt injection y cache poisoning
+const MAX_CITY_LENGTH = 80;
+const MAX_COUNTRY_LENGTH = 40;
+const VALID_CONDITIONS = new Set<string>(Object.values(owmIdToWeatherKey));
+const VALID_MAIN_CONDITIONS: Record<string, string> = {
+  Clear: 'clear',
+  Clouds: 'clouds',
+  Rain: 'rain',
+  Drizzle: 'rain',
+  Thunderstorm: 'thunderstorm',
+  Snow: 'snow',
+  Fog: 'fog',
+  Mist: 'fog',
+};
+
+type DeviceType = 'mobile' | 'desktop';
+
 /**
- * Normaliza el nombre de la ciudad para la clave de caché
+ * Sanitiza texto libre de ubicación eliminando caracteres de control y delimitadores de prompt.
  */
-function normalizeCity(city: string): string {
-  return city
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') // Quitar acentos
-    .replace(/\s+/g, '-')           // Espacios por guiones
-    .replace(/[^a-z0-9-]/g, '');   // Limpiar caracteres especiales
+function sanitizeLocationText(raw: string | null, maxLength: number): string {
+  if (!raw) return '';
+  return raw
+    .replace(/[\r\n\t\[\]{}<>"`\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLength);
 }
 
 /**
@@ -56,14 +71,9 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: nu
 // PROVEEDOR 1: Google Gemini Imagen
 // ──────────────────────────────────────────────
 
-/**
- * Intenta generar una imagen con Gemini Imagen (Google AI).
- * Prueba con imagen-3.0 primero y hace fallback a imagen-4.0 si no está disponible.
- * @returns Buffer crudo de la imagen, o null si falla.
- */
 async function tryGeminiImagen(
   prompt: string,
-  device: string,
+  device: DeviceType,
   apiKey: string
 ): Promise<Buffer | null> {
   const aspectRatio = device === 'mobile' ? '9:16' : '16:9';
@@ -89,25 +99,21 @@ async function tryGeminiImagen(
 
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
-        console.warn(`[Gemini] ❌ Falló ${modelId} (${response.status}):`, JSON.stringify(errData));
-        // Si es 429 (cuota agotada), no tiene sentido intentar el siguiente modelo Gemini
+        console.warn(`[Gemini] Falló ${modelId} (${response.status}):`, JSON.stringify(errData));
         if (response.status === 429) return null;
-        // Si es 404, intenta el siguiente modelo de la lista
         continue;
       }
 
       const data = await response.json();
       const rawBase64 = data.predictions?.[0]?.bytesBase64Encoded;
       if (!rawBase64) {
-        console.warn(`[Gemini] ❌ Respuesta vacía de ${modelId}`);
+        console.warn(`[Gemini] Respuesta vacía de ${modelId}`);
         continue;
       }
 
-      console.log(`[Gemini] ✅ Imagen generada con ${modelId}`);
       return Buffer.from(rawBase64, 'base64');
-
     } catch (err) {
-      console.warn(`[Gemini] ❌ Error de red con ${modelId}:`, err);
+      console.warn(`[Gemini] Error de red con ${modelId}:`, err);
     }
   }
 
@@ -115,18 +121,12 @@ async function tryGeminiImagen(
 }
 
 // ──────────────────────────────────────────────
-// PROVEEDOR 2: Hugging Face Inference API
-// Modelo: black-forest-labs/FLUX.1-schnell
+// PROVEEDOR 2: Hugging Face Inference API (FLUX.1-schnell)
 // ──────────────────────────────────────────────
 
-/**
- * Intenta generar una imagen con Hugging Face (FLUX.1-schnell).
- * Requiere HF_TOKEN en variables de entorno (opcional, pero recomendado para mayor cuota).
- * @returns Buffer crudo de la imagen, o null si falla.
- */
 async function tryHuggingFace(
   prompt: string,
-  device: string
+  device: DeviceType
 ): Promise<Buffer | null> {
   const hfToken = process.env.HF_TOKEN;
   const width = device === 'mobile' ? 512 : 1280;
@@ -155,38 +155,30 @@ async function tryHuggingFace(
 
     if (!response.ok) {
       const errText = await response.text().catch(() => '');
-      console.warn(`[HuggingFace] ❌ Error (${response.status}):`, errText.slice(0, 200));
+      console.warn(`[HuggingFace] Error (${response.status}):`, errText.slice(0, 200));
       return null;
     }
 
     const arrayBuffer = await response.arrayBuffer();
     if (!arrayBuffer.byteLength) {
-      console.warn('[HuggingFace] ❌ Respuesta vacía (0 bytes)');
+      console.warn('[HuggingFace] Respuesta vacía (0 bytes)');
       return null;
     }
 
-    console.log(`[HuggingFace] ✅ Imagen generada (${arrayBuffer.byteLength} bytes)`);
     return Buffer.from(arrayBuffer);
-
   } catch (err) {
-    console.warn('[HuggingFace] ❌ Error de red:', err);
+    console.warn('[HuggingFace] Error de red:', err);
     return null;
   }
 }
 
 // ──────────────────────────────────────────────
 // PROVEEDOR 3: Pollinations.ai
-// Sin API Key, sin límite de cuota conocido
 // ──────────────────────────────────────────────
 
-/**
- * Intenta generar una imagen con Pollinations.ai.
- * No requiere API Key. Usa el modelo FLUX internamente.
- * @returns Buffer crudo de la imagen, o null si falla.
- */
 async function tryPollinations(
   prompt: string,
-  device: string
+  device: DeviceType
 ): Promise<Buffer | null> {
   const width = device === 'mobile' ? 512 : 1280;
   const height = device === 'mobile' ? 896 : 720;
@@ -199,27 +191,25 @@ async function tryPollinations(
     const response = await fetchWithTimeout(url, { method: 'GET' }, PROVIDER_TIMEOUT_MS);
 
     if (!response.ok) {
-      console.warn(`[Pollinations] ❌ Error HTTP (${response.status})`);
+      console.warn(`[Pollinations] Error HTTP (${response.status})`);
       return null;
     }
 
     const contentType = response.headers.get('content-type') || '';
     if (!contentType.startsWith('image/')) {
-      console.warn(`[Pollinations] ❌ Content-Type inesperado: ${contentType}`);
+      console.warn(`[Pollinations] Content-Type inesperado: ${contentType}`);
       return null;
     }
 
     const arrayBuffer = await response.arrayBuffer();
     if (!arrayBuffer.byteLength) {
-      console.warn('[Pollinations] ❌ Respuesta vacía (0 bytes)');
+      console.warn('[Pollinations] Respuesta vacía (0 bytes)');
       return null;
     }
 
-    console.log(`[Pollinations] ✅ Imagen generada (${arrayBuffer.byteLength} bytes)`);
     return Buffer.from(arrayBuffer);
-
   } catch (err) {
-    console.warn('[Pollinations] ❌ Error de red:', err);
+    console.warn('[Pollinations] Error de red:', err);
     return null;
   }
 }
@@ -228,20 +218,13 @@ async function tryPollinations(
 // PROCESAMIENTO CON SHARP
 // ──────────────────────────────────────────────
 
-/**
- * Optimiza cualquier buffer de imagen (PNG/JPEG) con Sharp y lo convierte a WebP.
- */
-async function optimizeWithSharp(buffer: Buffer, device: string): Promise<string> {
-  let instance = sharp(buffer);
+async function optimizeWithSharp(buffer: Buffer, device: DeviceType): Promise<Buffer> {
+  const instance =
+    device === 'mobile'
+      ? sharp(buffer).resize(400, 800, { fit: 'cover' })
+      : sharp(buffer).resize(1280, 720, { fit: 'cover' });
 
-  if (device === 'mobile') {
-    instance = instance.resize(400, 800, { fit: 'cover' });
-  } else {
-    instance = instance.resize(1280, 720, { fit: 'cover' });
-  }
-
-  const optimizedBuffer = await instance.webp({ quality: 78 }).toBuffer();
-  return `data:image/webp;base64,${optimizedBuffer.toString('base64')}`;
+  return instance.webp({ quality: 78 }).toBuffer();
 }
 
 // ──────────────────────────────────────────────
@@ -250,49 +233,34 @@ async function optimizeWithSharp(buffer: Buffer, device: string): Promise<string
 
 /**
  * GET /api/ai-background
- * Genera imágenes de fondo climatológicas usando una cascada de proveedores de IA.
- * Cascada: Gemini Imagen → Hugging Face → Pollinations.ai → Fallback estático
+ * Genera imágenes de fondo climatológicas en formato WebP binario optimizado
+ * y las sirve con caché en Vercel Edge CDN (s-maxage=86400).
+ * Cascada: Gemini Imagen → Hugging Face → Pollinations.ai → Fallback estático (307 sin caché)
  */
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
 
-  const city          = searchParams.get('city');
-  const condition     = searchParams.get('condition'); // weatherKey interno (ej: clear_sky)
-  const mainCondition = searchParams.get('main');       // Categoría principal (ej: Clear)
-  const device        = searchParams.get('device') || 'desktop';
-  const country       = searchParams.get('country') || '';
+  const city = sanitizeLocationText(searchParams.get('city'), MAX_CITY_LENGTH);
+  const condition = (searchParams.get('condition') || '').trim();
+  const mainCondition = (searchParams.get('main') || 'default').trim();
+  const device: DeviceType = searchParams.get('device') === 'mobile' ? 'mobile' : 'desktop';
+  const country = sanitizeLocationText(searchParams.get('country'), MAX_COUNTRY_LENGTH);
 
-  if (!city || !condition) {
-    return NextResponse.json({ error: 'Missing city or condition' }, { status: 400 });
+  if (!city || !condition || !VALID_CONDITIONS.has(condition)) {
+    return NextResponse.json(
+      { error: 'Invalid or missing city/condition parameter' },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } }
+    );
   }
 
-  const normalizedCity = normalizeCity(city);
-  const cacheKey = `${normalizedCity}_${condition}_${device}`;
-
-  // 1. Consultar Caché
-  if (aiCache.has(cacheKey)) {
-    console.log(`[AI-API] ✅ Cache HIT: ${cacheKey}`);
-    return NextResponse.json({ imageBase64: aiCache.get(cacheKey), cached: true });
-  }
-
-  console.log(`[AI-API] 🔄 Cache MISS. Iniciando cascada para: ${cacheKey}`);
-
-  // 2. Generar el prompt (compartido por todos los proveedores)
   const prompt = generateAIPrompt(city, condition, country);
 
-  // 3. Cascada de proveedores
-  const providers: Array<{
-    name: string;
-    fn: () => Promise<Buffer | null>;
-  }> = [
+  const providers: Array<{ name: string; fn: () => Promise<Buffer | null> }> = [
     {
       name: 'gemini',
       fn: () => {
         const apiKey = process.env.GEMINI_API_KEY;
-        if (!apiKey) {
-          console.warn('[Gemini] ⚠️ GEMINI_API_KEY no configurada. Saltando...');
-          return Promise.resolve(null);
-        }
+        if (!apiKey) return Promise.resolve(null);
         return tryGeminiImagen(prompt, device, apiKey);
       },
     },
@@ -309,55 +277,32 @@ export async function GET(request: NextRequest) {
   for (const provider of providers) {
     try {
       const buffer = await provider.fn();
-
       if (buffer) {
-        const optimizedBase64 = await optimizeWithSharp(buffer, device);
-
-        // Guardar en caché (disponible para todos los proveedores)
-        aiCache.set(cacheKey, optimizedBase64);
-
-        console.log(`[AI-API] ✅ Imagen final cacheada (provider: ${provider.name})`);
-        return NextResponse.json({
-          imageBase64: optimizedBase64,
-          cached: false,
-          provider: provider.name,
+        const optimizedBuffer = await optimizeWithSharp(buffer, device);
+        return new NextResponse(new Uint8Array(optimizedBuffer), {
+          status: 200,
+          headers: {
+            'Content-Type': 'image/webp',
+            'Cache-Control': 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800',
+            'X-AI-Provider': provider.name,
+            'X-Content-Type-Options': 'nosniff',
+          },
         });
       }
     } catch (err) {
-      console.error(`[AI-API] ❌ Error inesperado en ${provider.name}:`, err);
+      console.error(`[AI-API] Error inesperado en ${provider.name}:`, err);
     }
-
-    console.log(`[AI-API] ⏭️ Proveedor "${provider.name}" falló. Intentando siguiente...`);
   }
 
-  // 4. Todos los proveedores fallaron → Servir imagen estática
-  console.warn('[AI-API] ⚠️ Todos los proveedores IA fallaron. Sirviendo fallback estático.');
-  return serveFallback(mainCondition || 'default');
-}
-
-// ──────────────────────────────────────────────
-// FALLBACK ESTÁTICO
-// ──────────────────────────────────────────────
-
-/**
- * Sirve una imagen de stock desde /public/fallbacks/ si todos los proveedores de IA fallan.
- */
-async function serveFallback(mainCondition: string) {
-  const conditionMap: Record<string, string> = {
-    Clear:        'clear',
-    Clouds:       'clouds',
-    Rain:         'rain',
-    Drizzle:      'rain',
-    Thunderstorm: 'thunderstorm',
-    Snow:         'snow',
-    Fog:          'fog',
-    Mist:         'fog',
-  };
-
-  const fallbackId = conditionMap[mainCondition] || 'default';
-  return NextResponse.json({
-    imageBase64: `/fallbacks/${fallbackId}.png`,
-    isStatic: true,
-    provider: 'static-fallback',
+  // Todos los proveedores fallaron → redirigir a fallback estático sin cachear el fallo en Edge
+  console.warn('[AI-API] Todos los proveedores IA fallaron. Redirigiendo a fallback estático.');
+  const fallbackId = VALID_MAIN_CONDITIONS[mainCondition] || 'default';
+  const fallbackUrl = new URL(`/fallbacks/${fallbackId}.png`, request.url);
+  return NextResponse.redirect(fallbackUrl, {
+    status: 307,
+    headers: {
+      'Cache-Control': 'no-store',
+      'X-AI-Provider': 'static-fallback',
+    },
   });
 }

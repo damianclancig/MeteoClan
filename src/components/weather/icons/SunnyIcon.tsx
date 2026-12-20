@@ -15,7 +15,7 @@
  */
 
 import { AstroHero } from './AstroHero';
-import { isDayTime } from '@/utils/weather-utils';
+import { isDayTime } from '@/lib/weather-utils';
 
 interface SunnyIconProps {
   className?: string;

@@ -20,7 +20,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { RainEffect } from '../RainEffect';
 import { LightStorm, ModerateStorm, HeavyStorm, ExtremeStorm } from './ThunderstormEffects';
 import { AstroHero } from './AstroHero';
-import { hasAstroPresence, isDayTime } from '@/utils/weather-utils';
+import { hasAstroPresence, isDayTime } from '@/lib/weather-utils';
 
 interface RainyIconProps {
   pop: number;

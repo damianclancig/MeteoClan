@@ -4,55 +4,52 @@
 
 ### 🚀 [Ver Demo en Vivo](https://clima.clancig.com.ar) 🚀
 
-**MeteoClan** es una aplicación climática de vanguardia diseñada para sumergir al usuario en el estado del tiempo. A diferencia de las apps convencionales, MeteoClan utiliza **Inteligencia Artificial (Google Gemini)** para generar paisajes dinámicos en tiempo real que reflejan no solo el clima, sino la esencia visual de la ciudad consultada.
+**MeteoClan** es una aplicación climática diseñada para sumergir al usuario en el estado del tiempo. Utiliza **Inteligencia Artificial generativa** para crear paisajes dinámicos optimizados en WebP que reflejan tanto la condición meteorológica como la identidad visual de la ciudad consultada.
 
-Construida con **Next.js 15**, **React 19** y una arquitectura de alto rendimiento, ofrece una experiencia fluida, inmersiva y visualmente impactante a través de un diseño "Glassmorphism" moderno.
+Construida con **Next.js 16**, **React 19** y desplegada en **Vercel**, ofrece una experiencia rápida, responsiva e inmersiva con estética **Glassmorphism** y soporte **PWA**.
 
 ---
 
 ## ✨ Características Destacadas
 
-### 🤖 Paisajes Dinámicos con IA (Google Gemini)
-Cada búsqueda genera una imagen de fondo única y espectacular. La IA interpreta la condición climática (lluvia, nieve, tormenta, niebla) y la ubicación geográfica para crear una atmósfera visual personalizada que cambia en tiempo real.
+### 🤖 Paisajes Dinámicos con IA y Caché en Edge CDN
+Cada consulta solicita un paisaje optimizado en `image/webp` vía `/api/ai-background` con cascada resiliente de proveedores (**Google Gemini Imagen → Hugging Face FLUX.1-schnell → Pollinations.ai → Fallbacks estáticos**), optimización en servidor con **Sharp** y caché distribuido en **Vercel Edge CDN**.
 
 ### 🎭 Animaciones Atmosféricas de Alta Fidelidad
-No solo ves el clima, lo sientes. Hemos implementado capas de animación avanzadas:
-- **Tormentas Eléctricas**: Destellos ambientales sincronizados con rayos realistas.
-- **Nevadas Dinámicas**: Partículas de nieve con movimiento zigzag y acumulación visual.
-- **Lluvia Inmersiva**: Efectos de gotas y niebla ambiental para una sensación de humedad real.
-- **Ciclo Solar y Lunar**: Seguimiento visual en tiempo real del arco del sol y las fases de la luna con emojis dinámicos.
+- **Tormentas Eléctricas**: destellos ambientales sincronizados con rayos.
+- **Nevadas Dinámicas**: partículas de nieve con movimiento orgánico.
+- **Lluvia, Niebla y Humo**: capas atmosféricas adaptadas a cada condición OWM.
+- **Ciclo Solar y Lunar**: seguimiento en tiempo real del arco solar, fases lunares y calendario lunar.
 
 ### 📱 Experiencia PWA (Progressive Web App)
-Instala MeteoClan en tu smartphone o escritorio. Soporta modo offline básico, iconos adaptativos y una experiencia de navegación a pantalla completa sin barras de navegador.
+Instalable en dispositivos móviles y escritorio con detección de actualizaciones vía Service Worker, iconos adaptativos y modo standalone.
 
 ### 🌐 Datos Precisos y Globales
-- **Powered by OpenWeatherMap**: Datos actualizados al minuto con el One Call API.
-- **Detalles Exhaustivos**: Humedad, viento (velocidad y dirección), presión, visibilidad, nubosidad, Índice UV y probabilidad de precipitación.
-- **Pronóstico de 8 Días**: Planificación a largo plazo con detalles granulares por día.
-- **Línea de Tiempo Horaria**: Visualiza la evolución del clima en las próximas 24 horas y eventos astronómicos (salida/puesta de sol y luna).
+- **OpenWeatherMap One Call API 3.0 & Geocoding**: caché en servidor (`unstable_cache` de 30 min para clima con protección anti-stale y 24h para geocoding).
+- **Detalles Exhaustivos**: humedad, viento (velocidad y dirección), presión, visibilidad, nubosidad, Índice UV y probabilidad de precipitación.
+- **Pronóstico de 8 Días** y **Línea de Tiempo Horaria** con eventos astronómicos.
 
 ### 🌍 Multi-idioma Nativo
-Soporte completo e integrado para **Español, Inglés y Portugués**, incluyendo la localización de unidades y formatos de fecha.
+Soporte integrado para **Español (`es`), Inglés (`en`) y Portugués (`pt`)** con tipado estricto de paridad en TypeScript (`src/lib/i18n/`).
 
 ---
 
 ## 🛠️ Stack Tecnológico
 
-- **Framework:** [Next.js 15](https://nextjs.org/) (App Router & Server Actions)
-- **Frontend:** [React 19](https://react.dev/), [Tailwind CSS](https://tailwindcss.com/)
-- **Backend Serverless:** [Firebase Functions](https://firebase.google.com/docs/functions) con [Genkit](https://firebase.google.com/docs/genkit)
-- **IA:** [Google Gemini 2.0 Flash](https://ai.google.dev/) (Generación de fondos)
-- **Estado y UI:** [Framer Motion](https://www.framer.com/motion/) para transiciones suaves y [Lucide React](https://lucide.dev/) para iconografía.
-- **Almacenamiento:** [Firebase Storage](https://firebase.google.com/docs/storage) para el caché de imágenes generadas.
+- **Hosting y Producción:** [Vercel](https://vercel.com/) (Serverless Functions en Node.js, Edge CDN, `@vercel/analytics` y `@vercel/speed-insights`)
+- **Framework:** [Next.js 16](https://nextjs.org/) (App Router, Server Actions, Route Handlers, Turbopack)
+- **Frontend:** [React 19](https://react.dev/), [TypeScript 5](https://www.typescriptlang.org/), [Tailwind CSS](https://tailwindcss.com/), [Radix UI](https://www.radix-ui.com/) y [Lucide React](https://lucide.dev/)
+- **Datos y Media:** [OpenWeatherMap API 3.0](https://openweathermap.org/api/one-call-3) y [Sharp](https://sharp.pixelplumbing.com/) (conversión y redimensionado WebP)
+- **IA Generativa:** [Google Gemini Imagen](https://ai.google.dev/), [Hugging Face FLUX.1-schnell](https://huggingface.co/) y [Pollinations.ai](https://pollinations.ai/)
 
 ---
 
 ## 🚀 Instalación y Configuración
 
 ### Prerrequisitos
-- Node.js 20.x o superior.
-- Una cuenta en [Google AI Studio](https://aistudio.google.com/) para la API Key de Gemini.
-- Un proyecto en [Firebase](https://console.firebase.google.com/) (opcional para funciones locales, requerido para desplegar).
+- Node.js 20.x o superior y `pnpm` (versión fijada vía `packageManager` en `package.json`).
+- Una API Key de [OpenWeatherMap](https://openweathermap.org/api) (One Call API 3.0).
+- Una API Key de [Google AI Studio](https://aistudio.google.com/) para Gemini Imagen (y opcionalmente un token de [Hugging Face](https://huggingface.co/settings/tokens)).
 
 ### Pasos
 1. **Clonar el repositorio:**
@@ -63,26 +60,27 @@ Soporte completo e integrado para **Español, Inglés y Portugués**, incluyendo
 
 2. **Instalar dependencias:**
    ```bash
-   npm install
-   cd functions && npm install && cd ..
+   pnpm install
    ```
 
-3. **Variables de Entorno:**
-   Crea un archivo `.env.local` con las siguientes claves:
+3. **Variables de entorno:**
+   Copia `.env.example` a `.env.local` y completa tus claves:
    ```env
-   # API Keys
+   # Claves privadas (solo servidor)
+   OWM_API_KEY=tu_clave_de_openweathermap
    GEMINI_API_KEY=tu_clave_de_gemini
-   NEXT_PUBLIC_APP_URL=http://localhost:3000
+   HF_TOKEN=hf_opcional_para_fallback
 
-   # Firebase (Requerido para el backend de fondos)
-   NEXT_PUBLIC_FIREBASE_API_KEY=...
-   NEXT_PUBLIC_FIREBASE_PROJECT_ID=...
-   # (Ver .env.local.example para la lista completa)
+   # URL pública de la app
+   NEXT_PUBLIC_APP_URL=http://localhost:9002
    ```
 
-4. **Ejecutar en desarrollo:**
+4. **Comandos útiles:**
    ```bash
-   npm run dev
+   pnpm dev        # Servidor de desarrollo en http://localhost:9002
+   pnpm typecheck  # Validación de TypeScript (tsc --noEmit)
+   pnpm lint       # Validación con ESLint CLI
+   pnpm build      # Build de producción
    ```
 
 ---

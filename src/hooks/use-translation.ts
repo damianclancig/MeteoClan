@@ -30,15 +30,19 @@ export function useTranslation() {
     }
     const dict = dictionaries[locale] || dictionaries[defaultLocale];
     const keys = key.split('.');
-    let result: any = dict;
+    let result: unknown = dict;
     for (const k of keys) {
-      result = result?.[k];
-      if (result === undefined) {
+      if (typeof result !== 'object' || result === null || !(k in result)) {
         return key;
       }
+      result = (result as Record<string, unknown>)[k];
     }
 
-    let str = result as string;
+    if (typeof result !== 'string') {
+      return key;
+    }
+
+    let str = result;
 
     if (values) {
       Object.entries(values).forEach(([k, v]) => {
